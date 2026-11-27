@@ -25,9 +25,9 @@ npm start            # ビルド結果を確認する
 | 変数 | 必須 | 役割 |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | **本番のみ必須** | `https://www.boardgame-lab.com`。未設定だと canonical・OG・sitemap を出さず、robots.txt が全ページ拒否になる（プレビューURLの誤インデックス防止） |
-| `RESEND_API_KEY` | フォームを使うなら必須 | お問い合わせフォームの送信（Resend）に使う。下の受信先と揃うまではフォームを表示せず、電話・公式LINE・Instagramへの導線だけを出す |
+| `RESEND_API_KEY` | フォームを使うなら必須 | お問い合わせフォームの送信（Resend）に使う。下の2つと揃うまではフォームを表示せず、電話・公式LINE・Instagramへの導線だけを出す |
 | `CONTACT_TO_EMAIL` | フォームを使うなら必須 | 問い合わせの受信先。店舗の指定アドレス（2026-11-12 のLINE）を入れる。リポジトリが公開なのでコードには書かない |
-| `CONTACT_FROM_EMAIL` | 任意 | 送信元。未設定なら Resend の共用アドレス `onboarding@resend.dev`（後述の条件あり） |
+| `CONTACT_FROM_EMAIL` | フォームを使うなら必須 | 送信元。Resend で認証したドメインのアドレス（本番ドメインが決まってから。後述） |
 | `ANTHROPIC_API_KEY` | 任意 | 読みもの（/blog）の自動生成。GitHub Actions の Secret に入れる |
 
 ---
@@ -188,17 +188,20 @@ iframe で埋め込んでいます（店舗の依頼、2026-11-12）。表示は
 
 ## お問い合わせフォーム
 
-フォームの画面と送信処理はできていて、**環境変数が揃うまでは表示しません**（動かないフォームを置かないため）。
+フォームの画面と送信処理はできていて、**環境変数が3つとも揃うまでは表示しません**（動かないフォームを置かないため）。
+それまでのお問い合わせページは「フォームは準備中」とだけ書き、電話・公式LINE・InstagramのDMを案内します。
 送信は Resend のAPIで、届いたメールに返信すると、お客様のアドレス宛てに返ります（reply_to）。
 
-公開の手順
+公開の手順（本番ドメインが決まってから行う。DNS の変更は、指示があるまで行いません）
 
-1. 店舗の受信アドレスで Resend のアカウントを作り、APIキーを発行する
-   （`CONTACT_FROM_EMAIL` を入れずに共用アドレス `onboarding@resend.dev` から送る場合、送れるのは**アカウントに登録したアドレス宛てだけ**なので、受信アドレスで登録します）
-2. Vercel の Environment Variables に `RESEND_API_KEY` と `CONTACT_TO_EMAIL` を入れて、再デプロイする（フォームの表示はビルド時に決まる）
-3. プレビューで1通送り、店舗に届いたことを確かめてもらう
-4. 本番ドメインに切り替えるときに boardgame-lab.com を Resend で認証すれば（DNS にレコードを足す作業が要る）、
-   `CONTACT_FROM_EMAIL` をそのドメインのアドレスにできます。DNS の変更は、指示があるまで行いません
+1. Resend のアカウントを作り、送信元にするドメインを認証する（そのドメインの DNS に、Resend が示すレコードを足す）
+2. Resend でAPIキーを発行する
+3. Vercel の Environment Variables に `RESEND_API_KEY`・`CONTACT_TO_EMAIL`・`CONTACT_FROM_EMAIL`（認証したドメインのアドレス）を入れて、再デプロイする（フォームの表示はビルド時に決まる）
+4. 1通送り、店舗に届いたこと（迷惑メールに入っていないか）を確かめてもらう
+
+FAQ・イベント・目的別のページに「お問い合わせフォームからご相談ください」という案内があるので、本番ドメインに切り替えたら、できるだけ早くフォームも使えるようにします（それまでのお問い合わせページは、電話・公式LINE・InstagramのDMにつながる）。
+
+Resend のテスト用の送信元 `onboarding@resend.dev` は、Resend のアカウントに登録したアドレス宛てにしか送れないテスト専用のものなので、本番の受付には使いません（動作確認で使うときだけ、`CONTACT_FROM_EMAIL` に明示して入れる）。
 
 送信に失敗したときは、画面に電話・公式LINE・InstagramのDMを案内し、Vercel のログに Resend の応答のステータスとエラーの種類（例：validation_error）だけを残します。応答の本文やお客様の入力内容はログに出しません。
 
@@ -295,6 +298,43 @@ node scripts/audit-render.mjs    # 実際にブラウザで開いて、横スク
 `audit-site.mjs` は旧サイトのURL（`/system` `/access` `/contact` `/schedule` `/news`
 `/part-timejob` と日本語スラッグのお知らせ7本）がすべて生きていることも確認します。
 **URLを変える改修をするときは、必ずこの検査を通してください。**
+
+---
+
+## 本番公開（ドメインの切り替え）
+
+**DNS の変更と旧サイトの公開停止は、指示があるまで行いません。** ここは、指示が出たときの手順です。
+
+いまの状態（2026-11-27 に、公開されている DNS を確認）
+
+- boardgame-lab.com の DNS は Wix が管理している（ネームサーバー ns10/ns11.wixdns.net）。レコードは Wix の管理画面で編集する
+- 旧サイトは Wix。元に戻すときは、次の値に戻す（Wix のヘルプ「A レコードと CNAME レコードをデフォルト値に戻す」の手順でもよい）
+  - `@`（boardgame-lab.com）の A：185.230.63.186 / 185.230.63.171 / 185.230.63.107
+  - `www` の CNAME：cdn3.wixdns.net
+- 店舗のメールは Google Workspace（MX が aspmx.l.google.com ほか）。TXT に Google の SPF と google-site-verification がある。
+  **MX と既存の TXT は消さない・変えない**（消すと店舗のメールが止まる）
+- AAAA・CAA のレコードは無い（IPv6 で旧サイトが残る心配も、証明書の発行が止められる心配も無い）
+
+手順
+
+1. 未反映の変更を本番に出し、Vercel の Production に `NEXT_PUBLIC_SITE_URL=https://www.boardgame-lab.com` を入れて再デプロイする。
+   入れ忘れると、robots.txt が全ページ拒否のまま・サイトマップが空のままになる
+2. Vercel の Settings → Domains に `www.boardgame-lab.com` と `boardgame-lab.com` を足し、`boardgame-lab.com` は www へリダイレクトにする
+3. Wix の DNS で、`@` の A と `www` の CNAME だけを、Vercel の画面に出る値に書き換える。
+   Wix のアカウントは店舗のものなので、1・2 が済んでから店舗にお願いする（店舗の閉店中に）。
+   Wix の画面では「ドメイン」→ ドメインの横の「ドメイン設定」→「DNS レコードを管理」。
+   A は、ホスト名がドメインのレコードを「編集」して値を書き換え、同じホスト名の A が残っていれば「その他のアクション」→「削除」で消す（残すと旧サイトと混ざる）。
+   CNAME は、ホスト名が www のレコードを「編集」して値を書き換える
+4. お問い合わせフォームは、切り替えが済んでから設定する。Resend のドメイン認証には `send` サブドメインの MX・TXT と DKIM の TXT（`resend._domainkey`）が要る。
+   ただし、Wix の DNS がサブドメインのレコードを受け付けるかは未確認（Microsoft の Wix 向けの案内には、サブドメインの DNS エントリーに対応していないとある）。
+   受け付けない場合は、DNS の管理を移す（ネームサーバーの変更）か、DNS の要らない送信方法に替える。認証できたら環境変数を3つ入れて再デプロイする（→「お問い合わせフォーム」）
+5. 反映を待って確かめる（Wix の案内では最大48時間。証明書は Vercel が自動で発行する）
+   - `https://www.boardgame-lab.com/` が新サイトで開き、`boardgame-lab.com` が www に移る
+   - 本番ドメインには X-Robots-Tag が付かず、robots.txt がクロールを許可し、sitemap.xml に www のURLが並ぶ
+   - 旧サイトのURL（上の検査と `src/lib/redirects.ts`）がつながる
+   - 店舗のメールがこれまでどおり届く。フォームを使うなら、テスト送信が届く
+6. 公開後は Google Search Console でサイトマップを送り、旧URLの 404 が出ていないか数週間見る（所有権の確認に TXT を足すときは、既存の TXT を残したまま追加する）。
+   旧 Wix サイトは、落ち着くまで消さない。Wix でドメインや Google Workspace を契約している場合、それは解約しない
 
 ---
 

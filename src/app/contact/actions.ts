@@ -9,7 +9,7 @@ import { CATEGORIES, type ContactField, type ContactState } from './shared';
 /**
  * お問い合わせフォームの送信。Resend のAPIで、店舗のアドレスへメールを送る。
  *
- * 送信先が未設定のうちはフォーム自体を画面に出さない（page.tsx）。設定は lib/contact.ts。
+ * 送信の設定が揃わないうちはフォーム自体を画面に出さない（page.tsx）。設定は lib/contact.ts。
  * 返信は、届いたメールにそのまま返せばお客様に届く（reply_to にお客様のアドレスを入れている）。
  */
 

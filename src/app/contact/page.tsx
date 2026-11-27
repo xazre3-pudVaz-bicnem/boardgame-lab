@@ -16,7 +16,8 @@ export const metadata: Metadata = buildMetadata({
 const crumbs = [{ name: 'ホーム', href: '/' }, { name: 'お問い合わせ' }];
 
 /**
- * 送信の設定（APIキーと受信先。lib/contact.ts）が揃うまでは、動かないフォームを置かずに連絡先だけ出す。
+ * 送信の設定（APIキー・受信先・送信元。lib/contact.ts）が揃うまでは、動かないフォームを置かずに連絡先だけ出す。
+ * 送信元のドメインは本番ドメインが決まってから認証するので、それまでは「準備中」とだけ書く。
  * 設定はビルド時に読むので、Vercel に環境変数を入れたら再デプロイする。
  */
 const CONTACT_ENABLED = contactConfig() !== null;
@@ -54,8 +55,7 @@ export default function ContactPage() {
               ) : (
                 <div className="space-y-6">
                   <ConfirmNote>
-                    お問い合わせフォームは、送信先メールアドレスの設定が完了しだい公開します。
-                    それまでは、お電話・公式LINE・公式Instagramのダイレクトメッセージからご連絡ください。
+                    お問い合わせフォームは準備中です。お電話・公式LINE・公式Instagramのダイレクトメッセージからご連絡ください。
                   </ConfirmNote>
                   <div className="flex flex-wrap gap-3">
                     <Button href={`tel:${shop.tel.value.replace(/-/g, '')}`} variant="solid">
