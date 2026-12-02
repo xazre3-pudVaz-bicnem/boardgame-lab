@@ -125,6 +125,7 @@ for (const item of STORE_2611) {
  */
 const CALENDARS = [
   { file: 'S__90660937.jpg', name: 'calendar-2026-11', alt: 'ボードゲームラボの2026年11月の営業カレンダー。定休日とイベントの予定が書かれている' },
+  { file: 'calendar-2026-12.png', name: 'calendar-2026-12', alt: 'ボードゲームラボの2026年12月の営業カレンダー。定休日とイベントの予定が書かれている' },
 ];
 
 for (const item of CALENDARS) {

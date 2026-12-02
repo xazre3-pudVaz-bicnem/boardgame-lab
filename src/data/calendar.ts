@@ -3,8 +3,10 @@ import type { PhotoKey } from '@/components/Photo';
 /**
  * 月ごとの営業カレンダー（店舗が毎月作っている画像と、その中身）。
  *
- * 出典：店舗スタッフからのLINE（2026-11-11）で届いた「2026年11月」のカレンダー画像。
+ * 出典：店舗が作った「2026年12月」のカレンダー画像（2026-12-02 に受け取り）。
  * 画像の文字をそのまま書き写している。イベントの内容・参加費・申し込み方法はカレンダーに無いので、ここにも書かない。
+ * 12月は、28日（月）に「休」の印が無く、28〜31日が色付き（土日祝の料金）になっている。
+ * テストプレイ会は、この月は最終火曜（29日）ではなく22日。
  *
  * 翌月のカレンダーが届いたら：
  *   1. 画像を assets-src/ に置き、scripts/build-photos.mjs の CALENDARS に足して `node scripts/build-photos.mjs`
@@ -41,26 +43,28 @@ export type MonthCalendar = {
 };
 
 export const CALENDAR: MonthCalendar = {
-  month: '2026-11',
-  image: 'calendar-2026-11',
-  closed: [2, 9, 16, 30],
+  month: '2026-12',
+  image: 'calendar-2026-12',
+  closed: [7, 14, 21],
   events: [
-    { day: 5, time: '19:00', title: '世界三大ボドゲ会' },
-    { day: 6, time: '19:00', title: '金曜ボドゲ会' },
-    { day: 12, time: '19:00', title: '世界三大ボドゲ会' },
-    { day: 13, time: '19:00', title: '金曜ボドゲ会' },
-    { day: 15, time: '13:00', title: 'ボドゲ女子会' },
-    { day: 19, time: '19:00', title: '世界三大ボドゲ会' },
-    { day: 20, time: '19:00', title: '金曜ボドゲ会' },
-    { day: 22, time: '10:00', title: 'ボドゲ大会', note: 'この日は予約不可' },
-    { day: 24, time: '18:30', title: 'テストプレイ会', href: '/schedule#test-play' },
-    { day: 26, time: '19:00', title: '世界三大ボドゲ会' },
-    { day: 27, time: '19:00', title: '金曜ボドゲ会' },
-    { day: 28, time: '19:00', title: '正体隠匿会' },
-    { day: 29, time: '10:00', title: '重ゲー会' },
+    { day: 3, time: '19:00', title: '世界三大ボドゲ会' },
+    { day: 4, time: '19:00', title: '金曜ボドゲ会' },
+    { day: 10, time: '19:00', title: '世界三大ボドゲ会' },
+    { day: 11, time: '19:00', title: '金曜ボドゲ会' },
+    { day: 12, time: '13:00', title: 'ボドゲ女子会' },
+    { day: 17, time: '19:00', title: '世界三大ボドゲ会' },
+    { day: 18, time: '19:00', title: '金曜ボドゲ会' },
+    { day: 19, time: '13:00', title: 'クリスマス会', note: 'この日は予約不可' },
+    { day: 20, time: '10:00', title: '重ゲー会' },
+    { day: 22, time: '18:30', title: 'テストプレイ会', href: '/schedule#test-play' },
+    { day: 24, time: '19:00', title: '世界三大ボドゲ会' },
+    { day: 25, time: '19:00', title: '金曜ボドゲ会' },
   ],
-  notes: ['カレンダーで色の付いた日は、土日祝の料金です。', '「休」の日は定休日です。'],
-  source: '店舗スタッフからのLINE（2026-11-11）',
+  notes: [
+    'カレンダーで色の付いた日は、土日祝の料金です。12月28日〜31日も色付き（土日祝の料金）です。',
+    '「休」の日は定休日です。',
+  ],
+  source: '店舗が作った2026年12月のカレンダー画像（2026-12-02）',
 };
 
 const WEEKDAY = ['日', '月', '火', '水', '木', '金', '土'];
