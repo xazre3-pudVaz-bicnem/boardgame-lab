@@ -22,7 +22,13 @@ import crypto from 'node:crypto';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'content/blog');
-const MODEL = process.env.CLAUDE_MODEL ?? 'claude-haiku-4-5-20251001';
+const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-4-5-20251001';
+/** 手元の試験で偽の API に向けるため（SDK と同じ環境変数）。本番では設定しない */
+const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
+/** temperature を受け付けるモデルだけに送る（Opus 4.7 以降・Sonnet 5 以降などは 400 になる） */
+const ACCEPTS_TEMPERATURE = /^claude-(haiku-4-5|sonnet-4-[56]|opus-4-[156])(-|$)/.test(MODEL);
+/** まだ書いていないお題がこの数以下になったら、Actions に警告を出す */
+const TOPICS_WARN_AT = 5;
 
 const games = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/games.json'), 'utf8')).games;
 const gameBySlug = new Map(games.map((g) => [g.slug, g]));
@@ -272,7 +278,7 @@ async function callClaude(prompt) {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error('ANTHROPIC_API_KEY が設定されていません');
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
+  const res = await fetch(`${API_BASE}/v1/messages`, {
     method: 'POST',
     headers: {
       'x-api-key': key,
@@ -281,8 +287,9 @@ async function callClaude(prompt) {
     },
     body: JSON.stringify({
       model: MODEL,
-      max_tokens: 4000,
-      temperature: 0.7,
+      // 本文2,600字＋JSON の記号で 4000 を超えると途中で切れる。余裕を持たせる（使った分だけの課金）
+      max_tokens: 8000,
+      ...(ACCEPTS_TEMPERATURE ? { temperature: 0.7 } : {}),
       messages: [{ role: 'user', content: prompt }],
     }),
   });
@@ -290,6 +297,8 @@ async function callClaude(prompt) {
   if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 400)}`);
 
   const json = await res.json();
+  if (json.stop_reason === 'max_tokens') throw new Error('出力が max_tokens で途中で切れました');
+  if (json.stop_reason === 'refusal') throw new Error('モデルが応答を断りました（refusal）');
   const text = json.content?.map((c) => c.text ?? '').join('') ?? '';
   const m = text.match(/\{[\s\S]*\}/);
   if (!m) throw new Error('JSONが返ってきませんでした');
@@ -303,12 +312,17 @@ const used = new Set(posted.map((p) => p.intent));
 const remaining = TOPICS.filter((t) => !used.has(t.intent));
 
 if (remaining.length === 0) {
-  console.log('未執筆のお題がありません。TOPICS にお題を足してください。');
-  process.exit(0);
+  // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
+  console.error('未執筆のお題がありません。TOPICS にお題を足してください。');
+  process.exit(1);
+}
+if (remaining.length <= TOPICS_WARN_AT) {
+  console.log(`::warning::未執筆のお題が残り${remaining.length}本です（今日の分を含む）。TOPICS にお題を足してください。`);
 }
 
-// 日付から決めるので、同じ日に何度走らせても同じお題になる
-const today = new Date().toISOString().slice(0, 10);
+// 日付から決めるので、同じ日に何度走らせても同じお題になる。
+// 日付は日本時間（定時の実行が数時間遅れて UTC の日付が前日のままになることがある）
+const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const pick = remaining[crypto.createHash('sha1').update(today).digest()[0] % remaining.length];
 console.log(`お題: ${pick.intent}`);
 
