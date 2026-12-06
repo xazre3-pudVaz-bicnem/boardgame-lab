@@ -10,7 +10,7 @@
  *                現在の案内であるかのようには出さない。
  */
 
-export type NewsCategory = '営業案内' | '料金' | 'イベント' | '採用';
+export type NewsCategory = '営業案内' | '料金' | 'イベント' | '販売' | '採用';
 
 export type NewsArticle = {
   /** 旧サイトのURLと同じ日本語スラッグ。変更しない。 */
@@ -33,6 +33,27 @@ export type NewsArticle = {
 };
 
 export const NEWS: NewsArticle[] = [
+  {
+    slug: '2027年ボードゲーム福袋のご予約受付',
+    title: '2027年 ボードゲーム福袋のご予約受付中',
+    date: '2026-12-06',
+    category: '販売',
+    summary:
+      'ボードゲームの福袋「2027 HAPPY BAG」のご予約を、12月20日（日）まで受け付けています。Aセット5,000円・Bセット10,000円・Cセット15,000円の、予約のみの完全オーダーメイドです。1月1日にはオリジナル福袋の店頭販売も行います。',
+    body: [
+      'ボードゲームの福袋「2027 HAPPY BAG」のご予約を受け付けています。',
+      '予約のみの、完全オーダーメイドの福袋です。',
+      '【Aセット】5,000円',
+      '【Bセット】10,000円',
+      '【Cセット】15,000円',
+      '【ご予約期間】2026年12月6日（日）〜12月20日（日）',
+      'また、1月1日（金）には、BODOlab.オリジナルの福袋を店頭で販売します。',
+      'ご予約方法やセットの内容は、店頭のスタッフ、または公式LINE・お問い合わせフォームからお気軽にお尋ねください。',
+    ],
+    image: 'fukubukuro-2027',
+    imageAlt: 'ボードゲーム福袋 2027 HAPPY BAG ご予約受付中。Aセット5,000円、Bセット10,000円、Cセット15,000円。予約のみ完全オーダーメイド、ご予約期間12月6日から12月20日',
+    superseded: false,
+  },
   {
     slug: '社員の結婚式に伴う臨時休業のお知らせ',
     title: '社員の結婚式に伴う臨時休業のお知らせ',
@@ -167,4 +188,4 @@ export const newsByDate = () => [...NEWS].sort((a, b) => (a.date < b.date ? 1 : 
 
 export const getNews = (slug: string) => NEWS.find((n) => n.slug === slug);
 
-export const newsCategories: NewsCategory[] = ['営業案内', '料金', 'イベント', '採用'];
+export const newsCategories: NewsCategory[] = ['営業案内', '料金', 'イベント', '販売', '採用'];
