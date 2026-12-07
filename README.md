@@ -31,7 +31,8 @@ npm start            # ビルド結果を確認する
 | `ANTHROPIC_API_KEY` | 自動投稿に必須 | 読みもの（/blog）の自動生成（Claude API）。2026-12-07 から Vercel の環境変数（Production。チームの共有の環境変数を、このプロジェクトに紐づけている）。GitHub の方式（使っていない）では Actions の Secret |
 | `CRON_SECRET` | 自動投稿に必須 | Vercel Cron が `Authorization: Bearer` で送る値（Sensitive）。無いと `/api/cron/daily-post` は 401 で何もしない |
 | `BLOB_READ_WRITE_TOKEN` | 自動投稿に必須 | 自動投稿の記事を置く Vercel Blob（非公開のストア）。ストアをプロジェクトにつないだときに Vercel が入れた |
-| `CLAUDE_MODEL` | 任意 | 自動生成のモデル。省略時 `claude-haiku-4-5-20251001` |
+| `CLAUDE_MODEL` | 任意 | 自動生成（記事・お題の補充）のモデル。省略時 `claude-sonnet-5-5`（2026-12-07 夜から。それまでは Haiku 4.5） |
+| `CLAUDE_EFFORT` | 任意 | 考える深さ（effort）。省略時 `high`。effort を受け付けるモデルだけに送る |
 
 ---
 
@@ -280,20 +281,25 @@ GitHub への push も再デプロイも要らない。中身（店舗情報の�
 
 ```
 Vercel Cron（vercel.json の crons。本番のデプロイだけで動く）
-  毎日 10:40（日本時間）  /api/cron/daily-post
+  毎日 9:20（日本時間）   /api/cron/daily-post?slot=topics（お題の補充。下の「お題が尽きない仕組み」）
+  毎日 10:40             /api/cron/daily-post
   予備 15:40             /api/cron/daily-post?slot=backup（同じ path は1つしか登録されないので、クエリで分ける）
   → src/app/api/cron/daily-post/route.ts（Authorization: Bearer CRON_SECRET を確かめる。maxDuration 800 秒）
   → scripts/lib/blog-cron.mjs の runDailyPost
       1. その日（日本時間）の自動投稿が Vercel Blob（blog/posts/<日付>/）か content/blog（前付けに source: auto と date）にあれば、何もしない
       2. その日の鍵 blog/locks/<日付>.json を「無いときだけ作る」（同時に2つ動かさない。Vercel Cron は同じ回を2回呼ぶことがある）
       3. 店舗情報の二重管理を確かめる（scripts/check-shop-facts.mjs。ずれていれば書かない）
-      4. 既存の記事（content/blog ＋ Blob）を読み、scripts/generate-blog.mjs の generateOne で1本書いて品質ゲートにかける
-         （お題は日付で決まる。予備の回は、その日に落ちた回数だけ次のお題にずらす）
-      5. 通れば blog/posts/<日付>/<日付>-<slug>.md を置く（content/blog と同じ形・同じファイル名。上書きしない）。
-         落ちれば何も置かない。どの場合も鍵を消す
+      4. 既存の記事（content/blog ＋ Blob）を読み、scripts/generate-blog.mjs の generateOne で1本書いて品質ゲートにかける。
+         落ちたら、落ちた理由と直し方を添えて同じお題を最大2回まで書き直させる
+         （お題は日付で決まる。その日に試して落ちたお題は、その日はもう選ばない）
+      5. 通れば blog/posts/<日付>/<日付>-<slug>.md を置く＝そのまま公開（content/blog と同じ形・同じファイル名。上書きしない）。
+         書き直しても落ちたお題は公開しない・下書きにもしない。同じ回の中で別のお題を試す
+         （最大3本。次のお題を始めるのは「経過＋1.3×それまでで一番長かった1本＋60秒＜600秒」のときだけ）。
+         選べるお題が無ければ、その場でお題を1回だけ補充してから書く。どの場合も鍵を消す
   → 公開したら：一覧（/blog）・記事（/blog/<slug>）・sitemap.xml を描き直す（ISR。応答を返したあとに効く。届かなくても1時間ごとに描き直す）
-  → 実行の記録：blog/runs/<日付>/<時刻>-<回>-<結果>-<お題の id>.json（結果は published・skipped・draft・failed。
-    品質ゲートに落ちた日（draft）は、案と理由も残す）
+  → 実行の記録：blog/runs/<日付>/<時刻>-<回>-<結果>-<お題の id>.json（結果は published・skipped・failed。
+    attempts に、試したお題ごとの結果・書き直しの経過・使った量（usage）・費用（US$）、落ちたお題は案と理由も残す。
+    2026-12-07 朝の2回だけは、当時の名前の draft）
   → 予備の回：その日の記事があれば、本番の /blog/<slug> が 200・h1 が題名と同じかを公開のドメインで確かめる。
     出ていなければ描き直しをもう一度指示し、ログ（"blog.verify"）に残す
 ```
@@ -301,7 +307,9 @@ Vercel Cron（vercel.json の crons。本番のデプロイだけで動く）
 サイトの読み出し（`src/lib/blog.ts` の `getAllPosts`）は、content/blog（手書きの記事）と Blob の記事を合わせる。
 同じ slug・同じ intent は content/blog を優先する。Blob の記事は content/blog と同じ形なので、そのまま `content/blog/` に移してコミットできる。
 
-次のどれかに引っかかった案は、**何も置かずに終わる**（実行の記録に案と理由が残る。予備の回が別のお題でもう一度書く）。
+次のどれかに引っかかった案は**公開しない**（2026-12-07 夜から下書きも作らない。依頼者の指示「下書きせずにそのまま反映させて」）。
+理由を添えて同じお題を2回まで書き直させ、それでも落ちれば同じ回の中で別のお題を試す。落ちた案と理由は実行の記録にだけ残る。
+ゲート（下の一覧・類似度）は緩めていない。
 
 - 本文の長さ・見出しの数が基準から外れている
 - `src/data/shop.ts` にない金額・時刻・徒歩分数を書いた
@@ -310,22 +318,49 @@ Vercel Cron（vercel.json の crons。本番のデプロイだけで動く）
 - 内部リンクの行き先が存在しない、リンクが2本未満
 - すでにある記事と内容が近すぎる（2-gram類似が45%超）
 
-お題は `scripts/generate-blog.mjs` の `TOPICS` にあります（20本。2026-12-07 の時点で手書きの記事が4本を使い、残り16本）。
-1記事1クエリで作り、公開済みの `intent` は二度と選ばれません。使い切ると毎回 failed（「未執筆のお題がありません」）になるので、追記してください。
-モデルは `claude-haiku-4-5-20251001`（環境変数 `CLAUDE_MODEL` で変えられる）。
+#### 書き手のモデル（2026-12-07 夜から Sonnet 5.5）
+
+モデルは `claude-sonnet-5-5`・effort `high`（環境変数 `CLAUDE_MODEL`・`CLAUDE_EFFORT` で変えられる）。
+依頼者の指示（2026-12-07「それもやって」。1回およそ US$0.2 まで了承）。それまでの Haiku 4.5 は、本番の2回とも品質ゲートに落ちた
+（本文に名前の無いゲームを games に挙げる・表記の揺れ〔ウィングスパン／ウイングスパン〕・一覧にない slug を作る・「おすすめです」と書く・description が短い）。
+あわせてプロンプトを直した（ゲートはそのまま）：お題に近いゲームの一覧（名前｜slug｜人数｜時間｜ジャンル｜重さ｜仕組み。単体で遊べない拡張と、名前が2つある登録は除く）を渡し、
+「本文に名前を書いたゲームの slug を一覧から写して games に全部入れる・一覧にない名前と slug は書かない」「おすすめ／オススメ／一押し／イチオシはどの形でも書かない」
+「内部リンクの行き先の意味」をはっきり書く。応答の形は JSON Schema（structured outputs）で固定し、ストリーミングで受け取る（考える分も max_tokens 32000 に数える）。
+安全の判定で断られたときは、同じ呼び出しの中で Sonnet 5 に回す（server-side fallback。ボードゲームの記事ではまず起きない）。
+費用は usage から計算して実行の記録（attempts の costUsd）に残す。
+
+#### お題が尽きない仕組み（2026-12-07 夜から。依頼者の指示「補充しなくても全てのページ完全自動で投稿されるようにして」）
+
+お題は、人が書いた `scripts/generate-blog.mjs` の `TOPICS`（20本。2026-12-07 の時点で手書きの記事が4本を使い、残り16本）を先に使い、
+使い切ったら、自動で足したお題（Vercel Blob の `blog/state/topics-auto.json`）を古い順に使う。どちらも同じ書き方・同じ品質ゲートを通る。
+公開済みの `intent` は二度と選ばれない。人がお題を足す必要はない（足すなら `TOPICS` に追記してよい。先に使われる）。
+
+- 毎日 9:20 の `?slot=topics`：未使用のお題が30本未満なら、Claude（書き手と同じモデル・effort）に候補を12〜20本出させ、機械で確かめて足す（1回の実行で最大2回呼ぶ）。
+  30本以上なら API を呼ばずに skipped。投稿の回でお題が1つも選べないときも、その場で1回だけ足す
+- 候補に渡すもの：使ってよい事実（店舗の事実 `SHOP_FACTS` と、ゲームの一覧〔ボドゲーマの登録〕から作った仕組み・ジャンル・重さ・人数。それぞれに id）、
+  すでにあるお題・公開済みの記事・最近うまく書けなかったお題、ほかのページが受け持つ検索意図（トップ・料金・アクセス・FAQ・販売・カレンダー・求人・ゲーム一覧・
+  人数／時間／協力の一覧・ジャンル・場面・エリア。route.ts の `ownedPages`）、今日の日付と季節
+- 機械で落とすもの（理由は実行の記録に残る）：形（項目・長さ・カテゴリ）／前に使った id／記事の品質ゲートの禁止表現／勧める・順位をつける言葉（おすすめ・人気・ランキング・◯選・定番・名作 など。
+  店としての「おすすめ」はスタッフが選んだものだけ）／イベント・季節行事・時期・新作／料金・営業案内・予約・求人／口コミ・評価／「◯人」以外の数字／ゲームの名前／
+  使ってよい事実にない `factsUsed`／同じ検索意図（語の集まりが同じか片方に含まれる、または語をつなげた文字列が片方に含まれる）／
+  題名の近さ（2-gram の Dice 係数。しきい値は人が書いたお題の題名どうしの最大値＋0.05、0.5 を超えない。2026-12-07 の測定で最大 0.387 → **0.437**）／
+  ほかのページが受け持つ検索意図
+- 書き込みは足すだけ（消さない）。お題の鍵 `blog/locks/topics.json`（無いときだけ作る・15分より古い鍵は ETag で引き継ぐ・どの結果でも消す）を持っている間だけ書く
+- 実行の記録：`blog/runs/<日付>/<時刻>-topics-<added|skipped|failed>.json`（件数・採った題名・捨てた候補と理由・使った量・費用・秒）
 
 #### 確かめる・手で動かす・止める
 
 - 結果：Vercel のダッシュボード → boardgame-lab → Storage → Blob のストア → Browse の `blog/runs/<日付>/`（記事は `blog/posts/<日付>/`）。
   Logs で `blog.daily` を検索しても見られる（本文は出さない）
-- 手で動かす（本番の Cron と同じ呼び出し）：リンク済みのフォルダで `vercel crons run /api/cron/daily-post`。その日の記事があれば公開の確認だけ
+- 手で動かす（本番の Cron と同じ呼び出し）：リンク済みのフォルダで `vercel crons run /api/cron/daily-post`。その日の記事があれば公開の確認だけ。
+  お題の補充は `MSYS_NO_PATHCONV=1 vercel crons run "/api/cron/daily-post?slot=topics"`（Git Bash では `MSYS_NO_PATHCONV=1` が要る）
 - 書いて検査するだけ：`CRON_SECRET` を付けて `/api/cron/daily-post?dry=1`（保存しない。案を応答に出す）
 - 止める：`vercel.json` の `crons` を外して公開し直す（ダッシュボードの Settings → Cron Jobs で止めることもできる）
 - 公開した記事を取り下げる：Blob の `blog/posts/<日付>/<日付>-<slug>.md` を消す（Blob の一覧のキャッシュとページの描き直しがそれぞれ1時間ごとなので、一覧・記事・sitemap.xml から消えるまで最長2時間ほど）。
   その日のうちに予備の回が新しい記事を書かないようにするなら、Cron を止めてから
 
 ```bash
-npm run blog:test                                   # 偽の Claude API とメモリーの Blob で、自動投稿の流れを確かめる（外部に何も送らない）
+npm run blog:test                                   # 偽の Claude API とメモリーの Blob で、自動投稿とお題の補充の流れを確かめる（外部に何も送らない）
 DRY_RUN_FIXTURE=path/to.json npm run blog:generate  # APIを使わずに検証だけする（content/blog に書く）
 ```
 

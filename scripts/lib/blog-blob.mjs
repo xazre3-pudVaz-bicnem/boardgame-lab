@@ -10,8 +10,11 @@
  *   blog/posts/<YYYY-MM-DD>/<YYYY-MM-DD>-<slug>.md … 公開した記事。content/blog と同じ前付けつきの Markdown・同じファイル名
  *                                                  （そのまま content/blog に移せる）。上書きしない
  *   blog/locks/<YYYY-MM-DD>.json                 … その日の実行の鍵（同時に2つ動かさない。終われば消す。15分より古い鍵は止まった実行の残り）
- *   blog/runs/<YYYY-MM-DD>/<HHmmss>-<回>-<結果>[-<お題の id>].json … 毎回の実行の記録（公開・見送り・下書き・失敗の理由。
- *                                                  品質ゲートに落ちた日は案と理由も）
+ *   blog/runs/<YYYY-MM-DD>/<HHmmss>-<回>-<結果>[-<お題の id>].json … 毎回の実行の記録（公開・見送り・失敗の理由。
+ *                                                  品質ゲートに落ちたお題は案と理由も。2026-12-07 朝の2回だけ「draft」）
+ *   blog/runs/<YYYY-MM-DD>/<HHmmss>-topics-<added|skipped|failed>.json … お題の補充の記録（scripts/lib/auto-topics.mjs）
+ *   blog/state/topics-auto.json                  … 自動で足したお題（足すだけで消さない）
+ *   blog/locks/topics.json                       … お題を足している間の鍵
  * 日付は日本時間。
  *
  * 環境変数：BLOB_READ_WRITE_TOKEN（ストアをプロジェクトにつなぐと Vercel が入れる）
@@ -59,7 +62,7 @@ export function parseRunPath(p) {
   if (!p.startsWith(RUNS_PREFIX)) return null;
   const m = p
     .slice(RUNS_PREFIX.length)
-    .match(/^(\d{4}-\d{2}-\d{2})\/(\d{6})-([a-z]+)-(published|skipped|draft|failed)(?:-([a-z0-9-]+))?\.json$/);
+    .match(/^(\d{4}-\d{2}-\d{2})\/(\d{6})-([a-z]+)-(published|skipped|draft|failed|added)(?:-([a-z0-9-]+))?\.json$/);
   return m ? { date: m[1], time: m[2], slot: m[3], status: m[4], topicId: m[5] } : null;
 }
 

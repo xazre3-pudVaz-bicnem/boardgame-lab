@@ -9,11 +9,15 @@
  *
  * 使うもの
  *   ANTHROPIC_API_KEY … Claude API のキー（Vercel の環境変数。GitHub Actions の方式では Secret）
- *   CLAUDE_MODEL      … 省略時 claude-haiku-4-5-20251001
+ *   CLAUDE_MODEL      … 省略時 claude-sonnet-5-5（2026-12-07 夜から。依頼者の指示「ゲートに通るようにモデルを上げて」。
+ *                       それまでの Haiku 4.5 は、本文に名前の無いゲームを games に挙げる・「おすすめです」と書く・
+ *                       slug を作る、で本番の2回とも品質ゲートに落ちた）
+ *   CLAUDE_EFFORT     … 省略時 high（考える深さ。effort を受け付けるモデルだけに送る）
  *   DRY_RUN_FIXTURE   … APIを呼ばずに、指定したJSONを応答として扱う（検証用）
  *
  * 設計のねらい
- *   - 量を出すための記事は書かない。ゲートを1つでも落ちたら何も書き出さずに終わる。
+ *   - 量を出すための記事は書かない。ゲートを1つでも落ちた案は公開しない（下書きとして待たせもしない）。
+ *     落ちた理由を添えて同じお題を最大2回まで書き直させ（MAX_FIX_ROUNDS）、それでも落ちれば別のお題へ（blog-cron.mjs）。
  *   - 店舗の営業情報（時間・料金・定休日）は src/data/shop.ts の値だけを事実として渡し、
  *     それ以外の数字を本文に書いたら落とす。在庫・イベント開催の断定も落とす。
  *   - ゲームの人数・時間は games.json の値と突き合わせ、食い違ったら落とす。
@@ -26,13 +30,43 @@ import crypto from 'node:crypto';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'content/blog');
-export const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-4-5-20251001';
+export const MODEL = process.env.CLAUDE_MODEL || 'claude-sonnet-5-5';
+/** 書く・直す回の effort（依頼者：Sonnet 5.5 の high。1回およそ US$0.2 を了承済み・2026-12-07） */
+export const EFFORT = process.env.CLAUDE_EFFORT || 'high';
 /** 手元の試験で偽の API に向けるため（SDK と同じ環境変数）。本番では設定しない */
 const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 /** temperature を受け付けるモデルだけに送る（Opus 4.7 以降・Sonnet 5 以降などは 400 になる） */
 const ACCEPTS_TEMPERATURE = /^claude-(haiku-4-5|sonnet-4-[56]|opus-4-[156])(-|$)/.test(MODEL);
+/** effort を受け付けるモデルだけに送る（Haiku 4.5・Sonnet 4.5 などは 400 になる） */
+export const ACCEPTS_EFFORT = /^claude-(sonnet-(4-6|5)|opus-(4-[5-8]|5)|haiku-5|fable-|mythos-)/.test(MODEL);
+/**
+ * 安全の判定で断られたときに、同じ呼び出しの中で別のモデルに回す（server-side fallback。Sonnet 5.5 では
+ * "cyber" と "frontier_llm" の判定だけが Sonnet 5 に回る。ボードゲームの記事ではまず起きない）
+ */
+const USES_FALLBACK = /^claude-(sonnet-5-5|opus-5-5|opus-5|fable-5-[12])$/.test(MODEL);
+/** 1回の呼び出しの上限の既定（関数から呼ぶときは、残り時間に合わせて短くする） */
+export const CALL_TIMEOUT_MS = 300_000;
+/** 品質ゲートに落ちた案を、理由を添えて書き直させる回数（同じお題で。0 なら書き直さない） */
+export const MAX_FIX_ROUNDS = 2;
 /** まだ書いていないお題がこの数以下になったら、Actions に警告を出す */
 const TOPICS_WARN_AT = 5;
+
+/** 料金（US$ / 100万トークン）：入力・出力・キャッシュの書き込み・読み出し。実行の記録に費用を残すため */
+const PRICES = {
+  'claude-sonnet-5-5': [2, 10, 2.5, 0.1],
+  'claude-haiku-4-5': [1, 5, 1.25, 0.1],
+  'claude-haiku-5-5': [0.1, 0.5, 0.125, 0.01],
+  'claude-opus-5-5': [4, 20, 5, 0.2],
+};
+/** 使った量（Claude API の usage）から費用（US$）を出す。知らないモデルは null */
+export function costOf(model, usage) {
+  const p = PRICES[String(model ?? '').replace(/-\d{8}$/, '')];
+  if (!p || !usage) return null;
+  const n = (k) => Number(usage[k] ?? 0) || 0;
+  const usd =
+    (n('input_tokens') * p[0] + n('output_tokens') * p[1] + n('cache_creation_input_tokens') * p[2] + n('cache_read_input_tokens') * p[3]) / 1e6;
+  return Math.round(usd * 10000) / 10000;
+}
 
 /**
  * ゲームのデータ（src/data/games.json）。使うときに読む。
@@ -44,7 +78,7 @@ export function setGames(list) {
   games = list;
   gameBySlug = new Map(list.map((g) => [g.slug, g]));
 }
-function loadGames() {
+export function loadGames() {
   if (!games) setGames(JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/games.json'), 'utf8')).games);
   return games;
 }
@@ -56,7 +90,7 @@ function loadGames() {
  * （.ts を直接読めないので二重管理になる。値を変えたら両方直すこと。
  *   ズレたら scripts/check-shop-facts.mjs が落ちる）
  */
-const SHOP_FACTS = {
+export const SHOP_FACTS = {
   name: 'BODOlab.（ボードゲームラボ／ボドラボ）',
   address: '大阪府大阪市北区豊崎5-7-21 おおきに豊崎西公園ビル3F',
   access: '大阪メトロ御堂筋線・中津駅1番出口から徒歩3分、阪急大阪梅田駅の茶屋町口から徒歩10分',
@@ -84,7 +118,7 @@ const ALLOWED_HOURS = ['18:30', '23:30', '13:00', '22:00'];
  * 1記事1クエリ。すでに書いた intent は二度と出さない。
  * トップや /scene・/games のページと主題が重ならないものを選んでいる。
  */
-const TOPICS = [
+export const TOPICS = [
   { intent: 'ボードゲーム 2人 おすすめ', title: '2人で遊ぶときのゲームの選び方', category: '選び方' },
   { intent: 'ボードゲーム 初心者 選び方', title: 'はじめての1本をどう選ぶか', category: '選び方' },
   { intent: 'ボードゲーム 4人 定番', title: '4人そろった日に遊びたいタイプ', category: '選び方' },
@@ -145,7 +179,7 @@ const jaccard = (a, b) => {
 
 /* ------------------------------------------------------------ 検証 */
 
-const NG_PATTERNS = [
+export const NG_PATTERNS = [
   { re: /在庫(が)?(あり|ございま|確実)/, why: '在庫があると断定している' },
   { re: /必ず(遊べ|ご用意|あり)/, why: '在庫や提供を保証している' },
   { re: /開催(します|いたします|予定です)/, why: '未確認のイベント開催を断定している' },
@@ -231,100 +265,262 @@ export function validate(post) {
 
 /* ------------------------------------------------------------ プロンプト */
 
+/** 記事のカテゴリ（お題の category。自動で作るお題もこの中から選ぶ） */
+export const CATEGORIES = [...new Set(TOPICS.map((t) => t.category))];
+
+/** 重さ（ボドゲーマの登録）の表記 */
+const WEIGHT_LABEL = { light: '軽め', middle: '中量級', heavy: '重め' };
+
+/** 本文から張ってよいページと、その中身（リンクの文字を行き先に合わせるため。validate の PAGES と同じ範囲） */
+const LINK_GUIDE = [
+  ['/games', 'ボードゲーム一覧（人数・時間の条件で探せる）'],
+  ['/games/<slug>', '各ゲームのページ（下のゲームの一覧の slug）'],
+  ['/games/for-two', '2人専用のゲームの一覧（人数の条件で並べた一覧。おすすめではない）'],
+  ['/games/for-groups', '6人以上で遊べるゲームの一覧'],
+  ['/games/short-play', '30分以内で遊べるゲームの一覧'],
+  ['/games/cooperative', '協力型のゲームの一覧'],
+  ['/system', '料金・ご利用案内'],
+  ['/access', 'アクセス（行き方）'],
+  ['/faq', 'よくある質問'],
+  ['/scene/rainy-day', '雨の日に室内で遊ぶ'],
+  ['/scene/indoor-date', '2人・デートで来る場合'],
+  ['/scene/group', '友達・グループで来る場合'],
+  ['/scene/solo', '1人で来る場合（相席）'],
+  ['/scene/after-work', '仕事帰りに寄る場合'],
+  ['/scene/first-time', 'ボードゲームが初めての方へ'],
+  ['/area/umeda', '梅田からの行き方'],
+];
+
+/**
+ * 本文に名前を出してよいゲーム（プロンプトに渡す一覧）。お題の言葉に近い仕組み・ジャンルのゲームを先に、残りを人気順に。
+ * 単体で遊べない拡張（店の方針で単独では紹介しない）と、名前に「/」が入るもの（複数の版をまとめた登録で、
+ * 本文に一字一句書きにくい）は入れない。人数・時間が登録されていないものも入れない
+ */
+export function gamePool(topic, size = 120) {
+  const text = `${topic.intent} ${topic.title}`;
+  const tokens = (s) => String(s ?? '').split(/[\s（）()／/・、,]+/).filter((t) => t.length >= 2);
+  const usable = loadGames().filter(
+    (g) => g.popularity > 0 && !g.requiresBaseGame && !String(g.nameJa).includes('/') && g.playersLabel && g.timeLabel,
+  );
+  const related = (g) => [...(g.mechanics ?? []), g.genreLabel].some((m) => tokens(m).some((t) => text.includes(t)));
+  const byPopularity = (a, b) => b.popularity - a.popularity;
+  const near = usable.filter(related).sort(byPopularity).slice(0, 40);
+  const nearSet = new Set(near.map((g) => g.slug));
+  return [...near, ...usable.filter((g) => !nearSet.has(g.slug)).sort(byPopularity)].slice(0, size);
+}
+
+const poolLine = (g) =>
+  `- ${g.nameJa}｜${g.slug}｜${g.playersLabel}｜${g.timeLabel}｜${g.genreLabel}｜${WEIGHT_LABEL[g.weight] ?? '重さ不明'}｜${(g.mechanics ?? []).slice(0, 4).join('、') || '仕組みの登録なし'}`;
+
+/** 記事の JSON の形（Claude API の structured outputs。形が崩れた応答を受け取らない） */
+export const POST_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    description: { type: 'string' },
+    slug: { type: 'string' },
+    category: { type: 'string' },
+    tags: { type: 'array', items: { type: 'string' } },
+    games: { type: 'array', items: { type: 'string' } },
+    body: { type: 'string' },
+  },
+  required: ['title', 'description', 'slug', 'category', 'tags', 'games', 'body'],
+  additionalProperties: false,
+};
+
 export function buildPrompt(topic, posted) {
-  const pool = loadGames()
-    .filter((g) => g.popularity > 0)
-    .sort((a, b) => b.popularity - a.popularity)
-    .slice(0, 120)
-    .map((g) => `- ${g.nameJa}（slug: ${g.slug} / ${g.playersLabel ?? '人数未確認'} / ${g.timeLabel ?? '時間未確認'} / ${g.genreLabel}）`)
-    .join('\n');
+  const pool = gamePool(topic).map(poolLine).join('\n');
 
   return `あなたは大阪・中津のボードゲームプレイスペース「${SHOP_FACTS.name}」のウェブ担当です。
-読みもののコラムを1本書いてください。
+読みもののコラムを1本書いてください。読み手は、ボードゲームに興味のある一般の方です。
 
 # 今回のテーマ
 検索意図: ${topic.intent}
 仮タイトル: ${topic.title}
 カテゴリ: ${topic.category}
 
-# すでに公開している記事（題材が重ならないようにしてください）
+# すでに公開している記事（題材も文章も重ならないようにしてください）
 ${posted.length ? posted.map((p) => `- ${p.title}（intent: ${p.intent}）`).join('\n') : '- （まだありません）'}
 
-# 事実として使ってよい店舗情報（これ以外の数字を書かないでください）
+# 事実として使ってよい店舗情報（店舗について書いてよいのはこれだけ）
 ${Object.entries(SHOP_FACTS)
-  .map(([k, v]) => `- ${v}`)
+  .map(([, v]) => `- ${v}`)
   .join('\n')}
 
-# 本文に出してよいゲーム（この一覧にあるものだけ。人数・時間はここに書かれた値をそのまま使う）
+# 本文に名前を出してよいゲーム（この一覧のものだけ）
+書式：名前｜slug｜人数｜時間｜ジャンル｜重さ｜仕組み（ボドゲーマの登録情報）
 ${pool}
 
-# 守ること
-- 在庫や貸出状況を保証しない。「必ず遊べます」「在庫があります」とは書かない。
-- イベントの開催を断定しない。
+# ゲームの書き方（機械で確かめます。1つでも外れた記事は公開されません）
+1. ゲームの名前は、上の一覧の「名前」を一字一句そのまま書く。表記を変えない（例：「ウイングスパン」を「ウィングスパン」としない。記号・空白・「：」も一覧のとおり）。
+2. 一覧にないゲームの名前は、有名なゲームでも書かない。一覧にない slug を作らない。
+3. "games" には、本文に名前を書いたゲームの slug を、一覧から写して全部入れる。本文に名前を書いていないゲームの slug は入れない。
+4. 取り上げるゲームは0〜5本で十分です。人数・時間・重さ・仕組みは一覧の値だけを使う。「◯◯は2〜4人」と人数を書くときは一覧と同じ数字にする。
+5. ゲームのページへのリンクは [名前](/games/<slug>) の形で、一覧の slug を使う。
+
+# 言葉の決まり（機械で確かめます）
+- 「おすすめ」「オススメ」「一押し」「イチオシ」は、どんな言い回しでも使わない（「〜するのがおすすめです」「おすすめの一本」も不可）。店としてゲームや遊び方を勧めてよいのは、スタッフが選んだものだけだからです。「〜という選び方があります」「〜に向いています」のように、事実と考え方で書く。
+- 「口コミ」「レビュー」「評価」「★」を書かない。
+- 在庫や貸出を保証しない（「在庫があります」「必ず遊べます」「ご用意しています」「揃っています」と書かない）。取り扱いは入れ替わります。
+- イベントの開催を書かない（「開催します」「開催予定です」と書かない）。
 - 当店は飲食物を販売していません。カフェとして食事や飲み物を出すとは書かない。
-- 店舗は大阪市北区豊崎（中津）にあります。梅田にあるとは書かない。
-- 検索順位やSEO効果に触れない。
-- 外部サイトのURLは書かない。内部リンクだけを使う。
+- 店舗は大阪市北区豊崎（中津）にあります。「梅田にある」「梅田の店舗」とは書かない（「梅田から徒歩10分」は可）。
+- 検索順位やSEO効果に触れない。外部サイトのURLは書かない。
+- 金額は「500円」「600円」「2,000円」「2,500円」「3,000円」、時刻は「18:30」「23:30」「13:00」「22:00」、「徒歩◯分」は「徒歩3分」「徒歩10分」だけを使う。ほかの金額・時刻・所要の分数は書かない（ルール説明にかかる時間なども数字で書かない）。
 - 一文は60文字以内を目安に。誇張や感嘆符の多用は避け、落ち着いた文体で。
-- 内部リンクを2〜5本入れる。使えるパスは /games, /games/<slug>, /games/for-two, /games/for-groups, /games/short-play, /games/cooperative, /system, /access, /faq, /scene/<slug>, /area/umeda です。
-- 特定のゲームを「おすすめ」と書かない。ゲームを紹介するときは、人数・時間・仕組みなど事実だけを書く。
+
+# 内部リンク（2〜5本。下のパスだけを使い、リンクの文字は行き先の中身に合わせる）
+${LINK_GUIDE.map(([p, d]) => `- ${p} … ${d}`).join('\n')}
 
 # 書式
 Markdownの見出し(## / ###)、段落、箇条書き(-)、番号つき(1.)、強調(**)、内部リンク([文字](/path))だけを使う。
-画像・表・引用・コードブロックは使わない。
+画像・表・引用・コードブロックは使わない。「## 」の見出しを3つ以上。
 
-# 出力
-次のJSONだけを返してください。前後に説明文をつけないでください。
+# 出力（JSON の各項目）
+- title：28〜44文字の記事タイトル
+- description：70〜110文字の説明文（句読点を含めて数える。60文字未満・120文字超は公開できない）
+- slug：英小文字とハイフンのURL用スラッグ
+- category："${topic.category}"
+- tags：3つ
+- games：本文に名前を書いたゲームの slug（無ければ空の配列）
+- body：Markdownの本文（1400〜2600文字。最初の行から本文。題名の # 見出しは付けない）`;
+}
 
-{
-  "title": "28〜44文字の記事タイトル",
-  "description": "60〜120文字の説明文",
-  "slug": "英小文字とハイフンのURL用スラッグ",
-  "category": "${topic.category}",
-  "tags": ["タグ", "タグ", "タグ"],
-  "games": ["本文で触れたゲームのslug"],
-  "body": "## 見出し\\n\\n本文…（1200〜2600字）"
-}`;
+/** 品質ゲートの理由ごとの、直し方の一言（機械で作る） */
+function fixHints(post, errs) {
+  const hints = [];
+  for (const e of errs) {
+    let m;
+    if (e.startsWith('descriptionの長さ')) hints.push(`description は今 ${(post.description ?? '').length} 文字です。70〜110文字に書き直す。`);
+    else if (e.startsWith('titleの長さ')) hints.push(`title は今 ${(post.title ?? '').length} 文字です。28〜44文字に書き直す。`);
+    else if ((m = e.match(/^games に挙げた (.+) が本文に出てこない$/)))
+      hints.push(`「${m[1]}」を本文に一覧と一字一句同じ表記で書く。書かないなら、そのゲームの slug を games から外す。`);
+    else if ((m = e.match(/^存在しないゲーム: (.+)$/))) hints.push(`slug「${m[1]}」は一覧にない。games と本文のリンクから外すか、一覧の slug に直す。`);
+    else if (e.includes('おすすめ')) hints.push('「おすすめ」「オススメ」「一押し」「イチオシ」を一つ残らず消し、事実と考え方の文に書き換える。');
+    else if (e.startsWith('リンク切れ')) hints.push(`${e}。内部リンクの一覧にあるパスだけを使う。`);
+    else if (e.startsWith('既存記事')) hints.push(`${e}。切り口と文章を変えて書き直す。`);
+  }
+  return hints;
+}
+
+/** 品質ゲートに落ちた案を、理由を添えて書き直させるプロンプト（最初のプロンプト＋前回の案＋理由） */
+export function buildFixPrompt(topic, posted, prev, errs) {
+  const hints = fixHints(prev, errs);
+  return `${buildPrompt(topic, posted)}
+
+# 前回の案（品質ゲートを通らず、公開できませんでした）
+${JSON.stringify(prev)}
+
+# 公開できなかった理由（機械の検査の結果）
+${errs.map((e) => `- ${e}`).join('\n')}
+${hints.length ? `\n# 直し方\n${hints.map((h) => `- ${h}`).join('\n')}\n` : ''}
+上の理由をすべて直した、完全な記事を同じ JSON の形で返してください。理由に当たらない部分は、できるだけ前回の案のまま残してください。`;
 }
 
 /* ------------------------------------------------------------ API */
 
-/** timeoutMs … 1回の呼び出しの上限（Vercel の関数から呼ぶときだけ渡す。関数の上限 maxDuration より短く） */
-export async function callClaude(prompt, { timeoutMs } = {}) {
+/** ストリーミングの応答（server-sent events）を、ふつうの応答と同じ形（content・stop_reason・usage・model）にまとめる */
+async function readStream(res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  const blocks = [];
+  const msg = { content: blocks, stop_reason: null, usage: {}, model: null };
+  const merge = (u) => {
+    for (const [k, v] of Object.entries(u ?? {})) if (v !== null && v !== undefined) msg.usage[k] = v;
+  };
+  let buf = '';
+  const handle = (raw) => {
+    const data = raw
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trimStart())
+      .join('\n');
+    if (!data) return;
+    const ev = JSON.parse(data);
+    if (ev.type === 'message_start') {
+      msg.model = ev.message?.model ?? null;
+      merge(ev.message?.usage);
+    } else if (ev.type === 'content_block_start') {
+      blocks[ev.index] = { ...ev.content_block, text: ev.content_block?.text ?? '' };
+    } else if (ev.type === 'content_block_delta') {
+      if (ev.delta?.type === 'text_delta' && blocks[ev.index]) blocks[ev.index].text += ev.delta.text;
+    } else if (ev.type === 'message_delta') {
+      msg.stop_reason = ev.delta?.stop_reason ?? msg.stop_reason;
+      merge(ev.usage);
+    } else if (ev.type === 'error') {
+      throw Object.assign(new Error(`Claude API（ストリームの途中）: ${ev.error?.type ?? ''} ${ev.error?.message ?? ''}`.trim()), { usage: { ...msg.usage } });
+    }
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+    let i;
+    while ((i = buf.indexOf('\n\n')) >= 0) {
+      handle(buf.slice(0, i));
+      buf = buf.slice(i + 2);
+    }
+  }
+  if (buf.trim()) handle(buf);
+  msg.content = blocks.filter(Boolean);
+  return msg;
+}
+
+/**
+ * Claude API を1回呼び、JSON を受け取る（ストリーミング。effort high は考える分だけ出力が長くなるため）。
+ *   schema    … 応答の JSON の形（structured outputs）。既定は記事の形
+ *   timeoutMs … 1回の呼び出しの上限（Vercel の関数から呼ぶときは残り時間に合わせて渡す）
+ * 戻り値 { json, usage, ms, model }。失敗したときの例外にも、課金された分の usage を付ける（費用の記録のため）
+ */
+export async function callClaude(prompt, { timeoutMs = CALL_TIMEOUT_MS, schema = POST_SCHEMA, maxTokens } = {}) {
   if (process.env.DRY_RUN_FIXTURE) {
     console.log(`[dry-run] ${process.env.DRY_RUN_FIXTURE} を応答として使います`);
-    return JSON.parse(fs.readFileSync(process.env.DRY_RUN_FIXTURE, 'utf8'));
+    return { json: JSON.parse(fs.readFileSync(process.env.DRY_RUN_FIXTURE, 'utf8')), usage: null, ms: 0, model: MODEL };
   }
 
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new Error('ANTHROPIC_API_KEY が設定されていません');
 
+  const started = Date.now();
   const res = await fetch(`${API_BASE}/v1/messages`, {
     method: 'POST',
     headers: {
       'x-api-key': key,
       'anthropic-version': '2023-06-01',
       'content-type': 'application/json',
+      ...(USES_FALLBACK ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {}),
     },
     body: JSON.stringify({
       model: MODEL,
-      // 本文2,600字＋JSON の記号で 4000 を超えると途中で切れる。余裕を持たせる（使った分だけの課金）
-      max_tokens: 8000,
+      // 考える分（thinking）も max_tokens に数える。本文2,600字＋JSON は 4000 前後。使った分だけの課金
+      max_tokens: maxTokens ?? (ACCEPTS_EFFORT ? 32000 : 8000),
+      stream: true,
       ...(ACCEPTS_TEMPERATURE ? { temperature: 0.7 } : {}),
+      output_config: { ...(ACCEPTS_EFFORT ? { effort: EFFORT } : {}), format: { type: 'json_schema', schema } },
+      ...(USES_FALLBACK ? { fallbacks: 'default' } : {}),
       messages: [{ role: 'user', content: prompt }],
     }),
-    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 
   if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 400)}`);
 
-  const json = await res.json();
-  if (json.stop_reason === 'max_tokens') throw new Error('出力が max_tokens で途中で切れました');
-  if (json.stop_reason === 'refusal') throw new Error('モデルが応答を断りました（refusal）');
-  const text = json.content?.map((c) => c.text ?? '').join('') ?? '';
+  const msg = (res.headers.get('content-type') ?? '').includes('text/event-stream') ? await readStream(res) : await res.json();
+  const usage = msg.usage ?? null;
+  const fail = (m) => Object.assign(new Error(m), { usage, model: msg.model ?? MODEL });
+  if (msg.stop_reason === 'max_tokens') throw fail('出力が max_tokens で途中で切れました');
+  if (msg.stop_reason === 'refusal') throw fail('モデルが応答を断りました（refusal）');
+  // 考えた跡（thinking）や切り替えの印（fallback）は読まない。文字の塊だけをつなぐ
+  const text = (msg.content ?? []).filter((c) => c.type === 'text').map((c) => c.text ?? '').join('');
   const m = text.match(/\{[\s\S]*\}/);
-  if (!m) throw new Error('JSONが返ってきませんでした');
-  return JSON.parse(m[0]);
+  if (!m) throw fail('JSONが返ってきませんでした');
+  let json;
+  try {
+    json = JSON.parse(m[0]);
+  } catch {
+    throw fail('返ってきたJSONを読めませんでした');
+  }
+  return { json, usage, ms: Date.now() - started, model: msg.model ?? MODEL };
 }
 
 /* ------------------------------------------------------------ 1本書いて検査する（CLI と Vercel Cron の共通） */
@@ -336,15 +532,23 @@ export const jstToday = () => new Date(Date.now() + 9 * 60 * 60 * 1000).toISOStr
 export const topicIdOf = (intent) => `t${crypto.createHash('sha1').update(intent).digest('hex').slice(0, 8)}`;
 
 /**
- * まだ書いていないお題から1つ選ぶ。日付から決めるので、同じ日に何度走らせても同じお題になる。
- * offset … その日に公開できなかった回数（Vercel Cron の予備の回が、朝に落ちたお題をもう一度選ばないように。CLI は 0）
+ * まだ書いていないお題から1つ選ぶ。
+ *   1. TOPICS（人が書いたお題）のうち未執筆のもの。日付から決めるので、同じ日に何度走らせても同じお題になる（これまでどおり）
+ *   2. それを使い切ったら、自動で足したお題（autoTopics。Vercel Blob の blog/state/topics-auto.json）を古い順に
+ * offset  … 1 の並びをずらす数（CLI は 0）
+ * exclude … 選ばないお題の id（topicIdOf）。その日に公開できなかったお題（同じ日には同じお題を書き直さない）
  */
-export function pickTopic(posted, today, offset = 0) {
+export function pickTopic(posted, today, offset = 0, { exclude = new Set(), autoTopics = [] } = {}) {
   const used = new Set(posted.map((p) => p.intent));
-  const remaining = TOPICS.filter((t) => !used.has(t.intent));
-  if (remaining.length === 0) return { remaining, pick: null };
+  const curated = TOPICS.filter((t) => !used.has(t.intent));
   const h = crypto.createHash('sha1').update(today).digest()[0];
-  return { remaining, pick: remaining[(h + offset) % remaining.length] };
+  const rotated = curated.map((_, k) => curated[(h + offset + k) % curated.length]);
+  const auto = autoTopics
+    .filter((t) => t && t.intent && !used.has(t.intent))
+    .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
+  const remaining = [...curated, ...auto];
+  const pick = [...rotated, ...auto].find((t) => !exclude.has(topicIdOf(t.intent))) ?? null;
+  return { remaining, curatedLeft: curated.length, autoLeft: auto.length, pick };
 }
 
 export const normalizeSlug = (s) =>
@@ -374,37 +578,8 @@ export function buildPostFile(post, today) {
   ].join('\n');
 }
 
-/**
- * お題を選んで1本書かせ、品質ゲートにかける（ファイルにも Blob にも書かない）。
- * CLI（下の main → content/blog）と Vercel Cron（scripts/lib/blog-cron.mjs → Vercel Blob）が同じものを使う。
- *   posted … 既存の記事（ledgerEntry の形。お題の台帳と重複の判定）
- * 戻り値の status
- *   ok        … ゲートを全部通った。name（ファイル名から .md を除いたもの＝URL の slug）と text（ファイルの中身）
- *   rejected  … 品質ゲートに落ちた（errs に理由、post に案）
- *   error     … API の失敗・JSON が読めない・slug が作れない（errs に理由）
- *   exhausted … 未執筆のお題が無い
- */
-export async function generateOne({ posted, today, offset = 0, timeoutMs, log = console.log }) {
-  const { remaining, pick } = pickTopic(posted, today, offset);
-  if (!pick) {
-    // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
-    return { status: 'exhausted', remaining: 0, errs: ['未執筆のお題がありません。TOPICS にお題を足してください。'] };
-  }
-  if (remaining.length <= TOPICS_WARN_AT) {
-    log(`::warning::未執筆のお題が残り${remaining.length}本です（今日の分を含む）。TOPICS にお題を足してください。`);
-  }
-  log(`お題: ${pick.intent}`);
-
-  let post;
-  try {
-    post = await callClaude(buildPrompt(pick, posted), { timeoutMs });
-  } catch (e) {
-    return { status: 'error', topic: pick, remaining: remaining.length, errs: [`生成に失敗しました: ${e.message}`] };
-  }
-
-  post.intent = pick.intent;
-  post.category = post.category || pick.category;
-
+/** 品質ゲート（validate）と、既存記事との重複（2-gram の Jaccard が 45% 超）。理由の一覧を返す（空なら通過） */
+export function checkPost(post, posted) {
   const errs = validate(post);
 
   // 既存記事との重複
@@ -413,12 +588,85 @@ export async function generateOne({ posted, today, offset = 0, timeoutMs, log = 
     const sim = jaccard(nb, bigrams(p.body));
     if (sim > 0.45) errs.push(`既存記事「${p.title}」と内容が近すぎる（${(sim * 100) | 0}%）`);
   }
+  return errs;
+}
 
-  if (errs.length) return { status: 'rejected', topic: pick, remaining: remaining.length, post, errs };
+/**
+ * お題を選んで1本書かせ、品質ゲートにかける（ファイルにも Blob にも書かない）。落ちたら理由を添えて最大 fixRounds 回まで書き直させる。
+ * CLI（下の main → content/blog）と Vercel Cron（scripts/lib/blog-cron.mjs → Vercel Blob）が同じものを使う。
+ *   posted     … 既存の記事（ledgerEntry の形。お題の台帳と重複の判定）
+ *   exclude    … 選ばないお題の id（その日に公開できなかったお題）
+ *   autoTopics … 自動で足したお題（TOPICS を使い切ったあとに古い順に使う）
+ *   deadline   … この時刻（ms）を越えそうなら書き直しを始めない・呼び出しを打ち切る（Vercel の関数の時間の予算）
+ * 戻り値の status
+ *   ok        … ゲートを全部通った。name（ファイル名から .md を除いたもの＝URL の slug）と text（ファイルの中身）
+ *   rejected  … 書き直しても品質ゲートに落ちた（errs に最後の理由、post に最後の案、rounds に経過）
+ *   error     … API の失敗・JSON が読めない・slug が作れない・時間切れ（errs に理由）
+ *   exhausted … 選べるお題が無い
+ * calls … Claude API の呼び出しごとの { kind, ms, usage, model, costUsd, error? }（費用の記録）
+ */
+export async function generateOne({
+  posted,
+  today,
+  offset = 0,
+  timeoutMs = CALL_TIMEOUT_MS,
+  log = console.log,
+  exclude,
+  autoTopics,
+  fixRounds = MAX_FIX_ROUNDS,
+  deadline,
+}) {
+  const { remaining, pick } = pickTopic(posted, today, offset, { exclude, autoTopics });
+  if (!pick) {
+    // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
+    return { status: 'exhausted', remaining: remaining.length, calls: [], errs: ['未執筆のお題がありません（自動で足すお題も尽きています）。'] };
+  }
+  if (remaining.length <= TOPICS_WARN_AT) {
+    log(`::warning::未執筆のお題が残り${remaining.length}本です（今日の分を含む）。`);
+  }
+  log(`お題: ${pick.intent}`);
+
+  const calls = [];
+  const rounds = [];
+  const base = { topic: pick, remaining: remaining.length, calls, rounds };
+  const call = async (kind, prompt) => {
+    const left = deadline ? deadline - Date.now() : Infinity;
+    if (left < 30_000) throw new Error('時間の予算が残っていないため呼び出しませんでした');
+    const t0 = Date.now();
+    try {
+      const r = await callClaude(prompt, { timeoutMs: Math.min(timeoutMs, left) });
+      calls.push({ kind, ms: r.ms, model: r.model, usage: r.usage, costUsd: costOf(r.model, r.usage) });
+      return r.json;
+    } catch (e) {
+      calls.push({ kind, ms: Date.now() - t0, model: e.model ?? MODEL, usage: e.usage ?? null, costUsd: costOf(e.model ?? MODEL, e.usage), error: String(e?.message ?? e).slice(0, 300) });
+      throw e;
+    }
+  };
+
+  let post = null;
+  let errs = [];
+  for (let round = 0; ; round++) {
+    try {
+      post = await call(round === 0 ? 'write' : 'fix', round === 0 ? buildPrompt(pick, posted) : buildFixPrompt(pick, posted, post, errs));
+    } catch (e) {
+      return { ...base, status: 'error', ...(post ? { post } : {}), errs: [`生成に失敗しました: ${e.message}`] };
+    }
+    post.intent = pick.intent;
+    post.category = post.category || pick.category;
+    errs = checkPost(post, posted);
+    if (!errs.length) break;
+    rounds.push({ round, title: post.title, errors: errs });
+    if (round >= fixRounds) return { ...base, status: 'rejected', post, errs };
+    const longest = Math.max(...calls.map((c) => c.ms));
+    if (deadline && Date.now() + 1.3 * longest + 30_000 >= deadline) {
+      return { ...base, status: 'rejected', post, errs: [...errs, '（時間の予算が足りないため、書き直しを打ち切りました）'] };
+    }
+    log(`品質ゲートに落ちたため書き直します（${round + 1}回目）: ${errs.join('／')}`);
+  }
 
   const slug = normalizeSlug(post.slug);
-  if (!slug) return { status: 'error', topic: pick, remaining: remaining.length, post, errs: ['slugが作れませんでした。'] };
-  return { status: 'ok', topic: pick, remaining: remaining.length, post, name: `${today}-${slug}`, text: buildPostFile(post, today) };
+  if (!slug) return { ...base, status: 'error', post, errs: ['slugが作れませんでした。'] };
+  return { ...base, status: 'ok', post, name: `${today}-${slug}`, text: buildPostFile(post, today) };
 }
 
 /* ------------------------------------------------------------ 実行（CLI：content/blog に書く） */

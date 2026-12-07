@@ -6,9 +6,14 @@
  *     2. その日の鍵 blog/locks/<日付>.json を「無いときだけ作る」（同時に2つ動かさない。Vercel Cron は同じ回を2回呼ぶことがある）
  *     3. 店舗情報の二重管理を確かめる（scripts/check-shop-facts.mjs。GitHub Actions の「店舗情報の整合を確認」と同じ。ずれていたら書かない）
  *     4. 既存の記事（content/blog ＋ Blob）を読み、scripts/generate-blog.mjs の generateOne で書いて品質ゲートにかける
- *        （お題選び・プロンプト・モデル・ゲート・類似度・ファイルの形は GitHub Actions の方式とまったく同じ）
- *     5. 通れば、サイトと同じ形で読み戻せることを確かめて blog/posts/<日付>/<日付>-<slug>.md を置く（上書きしない）。
- *        落ちれば何も置かない（量を出すための記事は書かない。案と理由は実行の記録に残す）。どの場合も鍵を消す
+ *        （お題選び・プロンプト・モデル・ゲート・類似度・ファイルの形は GitHub Actions の方式とまったく同じ）。
+ *        ゲートに落ちたら、落ちた理由を添えて同じお題を最大2回まで書き直させる（generate-blog.mjs の MAX_FIX_ROUNDS）
+ *     5. 通れば、サイトと同じ形で読み戻せることを確かめて blog/posts/<日付>/<日付>-<slug>.md を置く（上書きしない）＝そのまま公開。
+ *        書き直しても落ちたお題は公開しない・下書きとしても待たせない（2026-12-07 夜から。依頼者の指示「下書きせずにそのまま反映させて」）。
+ *        同じ実行の中で別のお題を試す（最大 MAX_ATTEMPTS 本。時間の予算 RUN_BUDGET_MS の中で）。落ちた案と理由は実行の記録にだけ残す。
+ *        どの場合も鍵を消す
+ *     ・その日に試して落ちたお題は、その日はもう選ばない（予備の回は朝と別のお題で書く）
+ *     ・選べるお題が無ければ、お題を1回だけ足してから続ける（scripts/lib/auto-topics.mjs。route から replenish で渡す）
  *
  * 置き方は scripts/lib/blog-blob.mjs。
  */
@@ -17,11 +22,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import matter from 'gray-matter';
 import { checkShopFacts } from '../check-shop-facts.mjs';
-import { MODEL, existingPosts, generateOne, ledgerEntry, topicIdOf } from '../generate-blog.mjs';
+import { CALL_TIMEOUT_MS, EFFORT, MODEL, existingPosts, generateOne, ledgerEntry, pickTopic, topicIdOf } from '../generate-blog.mjs';
+import { readTopicsFile } from './auto-topics.mjs';
 import { LOCKS_PREFIX, POSTS_PREFIX, RUNS_PREFIX, jstDate, jstTime, lockPath, mapLimit, parseRunPath, postPath, runPath, slugFromPath, vercelBlobOps } from './blog-blob.mjs';
 
 /** 鍵がこれより古ければ、止まった実行の残りとみなす（関数の上限 maxDuration 800 秒より長く） */
 export const LOCK_STALE_MS = 15 * 60 * 1000;
+/** 1回の実行の時間の予算（関数の上限 maxDuration 800 秒の中で、保存・記録・描き直し・公開の確認の分を残す） */
+export const RUN_BUDGET_MS = 600_000;
+/** 1回の実行で試すお題の数の上限（1本ごとに書き直し MAX_FIX_ROUNDS 回つき） */
+export const MAX_ATTEMPTS = 3;
 
 /** 前付けの値を1つ読む（JSON の文字列ならほどく） */
 function frontValue(raw, key) {
@@ -117,9 +127,27 @@ export class BlobStore {
     return local ? { ...local, source: 'local' } : null;
   }
 
-  /** その日に公開できなかった回数（実行の記録の draft・failed。予備の回が、朝に落ちたお題をもう一度選ばないように） */
-  async failedRunsToday(today) {
-    return (await this.ops.list(`${RUNS_PREFIX}${today}/`)).filter((e) => /^(draft|failed)$/.test(parseRunPath(e.pathname)?.status ?? '')).length;
+  /**
+   * その日に試して公開できなかったお題の id（実行の記録の名前と、記録の中の attempts から）。
+   * 同じ日には同じお題を書き直さない（予備の回は朝と別のお題で書く）。翌日からはまた選べる
+   */
+  async triedTopicsToday(today) {
+    const ids = new Set();
+    for (const e of await this.ops.list(`${RUNS_PREFIX}${today}/`)) {
+      const r = parseRunPath(e.pathname);
+      if (!r || r.slot === 'topics' || !/^(draft|failed)$/.test(r.status)) continue;
+      if (r.topicId) ids.add(r.topicId);
+      const raw = await this.ops.read(e.pathname, { fresh: true }).catch(() => null);
+      try {
+        for (const a of JSON.parse(raw ?? '{}').attempts ?? []) if (a?.topicId) ids.add(a.topicId);
+      } catch {}
+    }
+    return ids;
+  }
+
+  /** 自動で足したお題（Blob の blog/state/topics-auto.json。無ければ空）。形が崩れていれば例外 */
+  async autoTopics() {
+    return (await readTopicsFile(this.ops)).data.topics;
   }
 
   /** @returns {Promise<{ ok: true; ref: string; reused: boolean } | { ok: false; reason: string }>} */
@@ -173,16 +201,52 @@ export class BlobStore {
   }
 }
 
+const sumCost = (calls) => Math.round((calls ?? []).reduce((t, c) => t + (c?.costUsd ?? 0), 0) * 10000) / 10000;
+
 /**
- * 1日1本の自動投稿（Vercel Cron から）。
- *   status: published（公開した）| skipped（その日の記事がある・実行中）| draft（品質ゲートに落ちた。何も置かない）
- *         | failed（API の失敗・お題切れ・店舗情報のずれ・保存の失敗）| dry-run（書いて検査しただけ）
- * @param {{ store: BlobStore; today?: string; offset?: number; dryRun?: boolean; timeoutMs?: number;
- *           log?: (m: string) => void; readSource?: (rel: string) => string }} opts
+ * 1日1本の自動投稿（Vercel Cron から）。品質ゲートを全部通った記事だけを、そのまま公開する。
+ *   1本目のお題が書き直しても落ちたら、同じ実行の中で別のお題を試す（最大 maxAttempts 本）。
+ *   次のお題を始めるのは「経過 + 1.3 × それまでで一番長かった1本 + 60 秒 < 時間の予算（budgetMs）」のときだけ。
+ *   その日にすでに試したお題は選ばない。選べるお題が無ければ replenish（お題を足す）を1回だけ呼んでから続ける。
+ *   status: published（公開した）| skipped（その日の記事がある・実行中）
+ *         | failed（どのお題も品質ゲートを通らなかった・API の失敗・お題切れ・店舗情報のずれ・保存の失敗）| dry-run（書いて検査しただけ）
+ * 落ちた案と理由は attempts（お題ごとの経過・使った量・費用）に入れ、実行の記録（Blob の blog/runs/）にだけ残す。
+ * @param {{ store: BlobStore; today?: string; dryRun?: boolean; budgetMs?: number; maxAttempts?: number; timeoutMs?: number;
+ *           log?: (m: string) => void; readSource?: (rel: string) => string;
+ *           replenish?: (a: { posted: any[]; today: string }) => Promise<any>; generate?: typeof generateOne }} opts
+ * @returns {Promise<any>}
  */
-export async function runDailyPost({ store, today = jstDate(), offset = 0, dryRun = false, timeoutMs = 300_000, log = () => {}, readSource }) {
+export async function runDailyPost({
+  store,
+  today = jstDate(),
+  dryRun = false,
+  budgetMs = RUN_BUDGET_MS,
+  maxAttempts = MAX_ATTEMPTS,
+  timeoutMs = CALL_TIMEOUT_MS,
+  log = () => {},
+  readSource,
+  replenish,
+  generate = generateOne,
+}) {
   const started = Date.now();
-  const done = (r) => ({ model: MODEL, today, offset, ...r, durationMs: Date.now() - started });
+  const deadline = started + budgetMs;
+  /** @type {any[]} */
+  const attempts = [];
+  /** @type {any} */
+  let replenished;
+  let note;
+  const done = (r) => ({
+    model: MODEL,
+    effort: EFFORT,
+    today,
+    ...r,
+    attempts,
+    calls: attempts.reduce((n, a) => n + a.calls.length, 0),
+    costUsd: Math.round(attempts.reduce((t, a) => t + (a.costUsd ?? 0), 0) * 10000) / 10000,
+    ...(replenished ? { replenished } : {}),
+    ...(note ? { note } : {}),
+    durationMs: Date.now() - started,
+  });
 
   const lock = await store.acquireLock(today).catch((e) => ({ ok: false, error: e }));
   if (!lock.ok) {
@@ -195,23 +259,85 @@ export async function runDailyPost({ store, today = jstDate(), offset = 0, dryRu
     if (factErrors.length) return done({ status: 'failed', reason: '店舗情報の二重管理がずれています。', errors: factErrors });
 
     const posted = await store.listExisting();
-    const r = await generateOne({ posted, today, offset, timeoutMs, log });
-    const info = {
-      intent: r.topic?.intent,
-      topicId: r.topic ? topicIdOf(r.topic.intent) : undefined,
-      remainingTopics: r.remaining,
-      existingPosts: posted.length,
-    };
-    if (r.status === 'exhausted') return done({ status: 'failed', reason: r.errs[0], ...info });
-    if (r.status === 'error') return done({ status: 'failed', reason: r.errs[0], ...info, ...(r.post ? { article: r.post } : {}) });
-    if (r.status === 'rejected') {
-      return done({ status: 'draft', reason: '品質ゲートを通らなかったため、記事を書き出しません。', errors: r.errs, ...info, article: r.post });
+    let autoTopics = [];
+    try {
+      autoTopics = await store.autoTopics();
+    } catch (e) {
+      // 読めなくても、人が書いたお題では書ける。止めずに記録に残す
+      note = `自動で足したお題を読めませんでした：${String(e?.message ?? e).slice(0, 200)}`;
+      log(note);
     }
-    if (dryRun) return done({ status: 'dry-run', ...info, slug: r.name, title: r.post.title, chars: r.post.body.length, article: r.post });
+    const exclude = await store.triedTopicsToday(today).catch(() => new Set());
+    const triedEarlierToday = exclude.size;
+    let stop = '';
 
-    const saved = await store.save(r.name, r.text, today);
-    if (!saved.saved) return done({ status: 'skipped', reason: saved.reason, ...info });
-    return done({ status: 'published', ...info, slug: r.name, title: r.post.title, pathname: saved.pathname, chars: r.post.body.length });
+    for (let i = 0; i < maxAttempts; i++) {
+      if (attempts.length) {
+        const elapsed = Date.now() - started;
+        const longest = Math.max(...attempts.map((a) => a.ms));
+        if (elapsed + 1.3 * longest + 60_000 >= budgetMs) {
+          stop = `時間の予算が足りないため、次のお題は試しませんでした（経過 ${Math.round(elapsed / 1000)} 秒・一番長かった1本 ${Math.round(longest / 1000)} 秒・予算 ${Math.round(budgetMs / 1000)} 秒）`;
+          break;
+        }
+      }
+      let { pick } = pickTopic(posted, today, 0, { exclude, autoTopics });
+      if (!pick && replenish && !replenished) {
+        log('選べるお題が無いため、お題を足してから続けます');
+        const r = await replenish({ posted, today }).catch((e) => ({ status: 'failed', reason: String(e?.message ?? e).slice(0, 300) }));
+        replenished = { status: r?.status, added: r?.added ?? 0, costUsd: r?.costUsd ?? 0, ...(r?.reason ? { reason: r.reason } : {}) };
+        try {
+          autoTopics = await store.autoTopics();
+        } catch {}
+        ({ pick } = pickTopic(posted, today, 0, { exclude, autoTopics }));
+      }
+      if (!pick) {
+        stop = exclude.size ? '今日まだ試していないお題がありません（自動で足すお題も尽きています）' : '未執筆のお題がありません（自動で足すお題も尽きています）';
+        break;
+      }
+
+      const t0 = Date.now();
+      const r = await generate({ posted, today, timeoutMs, log, exclude, autoTopics, deadline });
+      if (r.status === 'exhausted') {
+        stop = r.errs[0];
+        break;
+      }
+      const topic = r.topic ?? pick;
+      const topicId = topicIdOf(topic.intent);
+      exclude.add(topicId);
+      const attempt = {
+        topicId,
+        intent: topic.intent,
+        category: topic.category,
+        source: topic.source === 'auto' ? 'auto' : 'curated',
+        status: r.status === 'ok' ? 'passed' : r.status,
+        ms: Date.now() - t0,
+        calls: r.calls ?? [],
+        costUsd: sumCost(r.calls),
+        rounds: r.rounds ?? [],
+        ...(r.status === 'ok' ? { title: r.post.title } : { errors: r.errs, ...(r.post ? { title: r.post.title, article: r.post } : {}) }),
+      };
+      attempts.push(attempt);
+      if (r.status !== 'ok') {
+        log(`お題「${topic.intent}」は公開しません（${r.status}）：${r.errs.slice(0, 4).join('／')}`);
+        continue;
+      }
+
+      const info = { intent: topic.intent, topicId, topicSource: attempt.source, remainingTopics: r.remaining, existingPosts: posted.length, triedEarlierToday };
+      if (dryRun) return done({ status: 'dry-run', ...info, slug: r.name, title: r.post.title, chars: r.post.body.length, article: r.post });
+      const saved = await store.save(r.name, r.text, today);
+      if (!saved.saved) return done({ status: 'skipped', reason: saved.reason, ...info });
+      return done({ status: 'published', ...info, slug: r.name, title: r.post.title, pathname: saved.pathname, chars: r.post.body.length });
+    }
+
+    const last = attempts.at(-1);
+    return done({
+      status: 'failed',
+      reason: attempts.length
+        ? `${attempts.length}本のお題を試しましたが、どれも品質ゲートを通らなかった（または書けなかった）ため、公開しませんでした。${stop ? `（${stop}）` : ''}`
+        : stop,
+      ...(last ? { topicId: last.topicId, intent: last.intent, errors: last.errors } : {}),
+      triedEarlierToday,
+    });
   } catch (e) {
     return done({ status: 'failed', reason: String(e?.message ?? e).slice(0, 500) });
   } finally {
@@ -219,15 +345,25 @@ export async function runDailyPost({ store, today = jstDate(), offset = 0, dryRu
   }
 }
 
+/** ログと応答に出す形（落ちた案の本文は出さない。実行の記録にだけ残す） */
+export function summarizeRun(result) {
+  const { article, attempts, ...rest } = result;
+  return {
+    ...rest,
+    ...(attempts ? { attempts: attempts.map(({ article: _a, calls, ...a }) => ({ ...a, calls: calls?.length ?? 0 })) } : {}),
+  };
+}
+
 /**
- * 実行の記録を Blob に残す（失敗しても本体は止めない）。品質ゲートに落ちた日・失敗した日は案と理由も残す（人が読んで直せるように）
+ * 実行の記録を Blob に残す（失敗しても本体は止めない）。品質ゲートに落ちたお題は、案と理由も残す（人が読んで直せるように）
  * @param {import('./blog-blob.mjs').BlobOps} ops
  */
 export async function recordRun(ops, slot, result, check) {
   if (result.status === 'dry-run') return null;
   const now = new Date();
+  // 落ちたお題の案と理由・使った量は attempts に入っている（公開した回にも、その前に落ちたお題があれば残す）
   const { article, ...rest } = result;
-  const body = { at: now.toISOString(), slot, ...rest, check, ...(result.status === 'published' ? {} : article ? { article } : {}) };
+  const body = { at: now.toISOString(), slot, ...rest, check };
   const p = runPath(jstDate(now), jstTime(now), slot, result.status, result.topicId);
   await ops.create(p, JSON.stringify(body, null, 2), 'application/json').catch((e) => console.warn('[blog] 実行の記録を残せませんでした', e));
   return p;
