@@ -5,6 +5,21 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   // 親ディレクトリにも lockfile があるため、トレースの起点をこのプロジェクトに固定する
   outputFileTracingRoot: __dirname,
+  /*
+   * 読みもの（2026-12-07 から自動投稿は Vercel Blob）。一覧・記事・sitemap.xml は実行時にも描き直す（ISR）ので、
+   * content/blog（手書きの記事）を関数に入れる。自動投稿の Cron は、店舗情報の整合の確認（scripts/check-shop-facts.mjs）で
+   * shop.ts・faq.ts・generate-blog.mjs を文字として読むので、それも入れる。キーは「その文字を含むルート」に当たる（picomatch の contains）
+   */
+  outputFileTracingIncludes: {
+    '/blog': ['./content/blog/**/*'],
+    '/sitemap.xml': ['./content/blog/**/*'],
+    '/api/cron/daily-post': [
+      './content/blog/**/*',
+      './src/data/shop.ts',
+      './src/data/faq.ts',
+      './scripts/generate-blog.mjs',
+    ],
+  },
   poweredByHeader: false,
   images: {
     formats: ['image/avif', 'image/webp'],

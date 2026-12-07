@@ -1,10 +1,14 @@
 /**
  * 読みもの（/blog）の記事を1本だけ書き足す。
  *
- *   node scripts/generate-blog.mjs
+ *   node scripts/generate-blog.mjs   … content/blog に書く（GitHub Actions の方式。2026-12-07 から使っていない）
+ *
+ * 2026-12-07 から本番は Vercel の中で完結する（GitHub のアカウントの制限で Actions と Vercel への push の通知が
+ * 止まったため。依頼者の方針）：Vercel Cron → src/app/api/cron/daily-post/route.ts → scripts/lib/blog-cron.mjs が、
+ * このファイルの generateOne（お題選び・生成・品質ゲート・ファイルの形）をそのまま使い、通った記事を Vercel Blob に置く。
  *
  * 使うもの
- *   ANTHROPIC_API_KEY … Claude API のキー（GitHub Actions の Secret）
+ *   ANTHROPIC_API_KEY … Claude API のキー（Vercel の環境変数。GitHub Actions の方式では Secret）
  *   CLAUDE_MODEL      … 省略時 claude-haiku-4-5-20251001
  *   DRY_RUN_FIXTURE   … APIを呼ばずに、指定したJSONを応答として扱う（検証用）
  *
@@ -22,7 +26,7 @@ import crypto from 'node:crypto';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'content/blog');
-const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-4-5-20251001';
+export const MODEL = process.env.CLAUDE_MODEL || 'claude-haiku-4-5-20251001';
 /** 手元の試験で偽の API に向けるため（SDK と同じ環境変数）。本番では設定しない */
 const API_BASE = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/$/, '');
 /** temperature を受け付けるモデルだけに送る（Opus 4.7 以降・Sonnet 5 以降などは 400 になる） */
@@ -30,8 +34,20 @@ const ACCEPTS_TEMPERATURE = /^claude-(haiku-4-5|sonnet-4-[56]|opus-4-[156])(-|$)
 /** まだ書いていないお題がこの数以下になったら、Actions に警告を出す */
 const TOPICS_WARN_AT = 5;
 
-const games = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/games.json'), 'utf8')).games;
-const gameBySlug = new Map(games.map((g) => [g.slug, g]));
+/**
+ * ゲームのデータ（src/data/games.json）。使うときに読む。
+ * Vercel の関数では、import した games.json を setGames で渡す（関数の中にファイルが無くても動くように）。
+ */
+let games = null;
+let gameBySlug = null;
+export function setGames(list) {
+  games = list;
+  gameBySlug = new Map(list.map((g) => [g.slug, g]));
+}
+function loadGames() {
+  if (!games) setGames(JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/games.json'), 'utf8')).games);
+  return games;
+}
 
 /* ------------------------------------------------------------ 店舗の事実 */
 
@@ -93,21 +109,24 @@ const TOPICS = [
 
 /* ------------------------------------------------------------ 既存記事 */
 
-fs.mkdirSync(OUT_DIR, { recursive: true });
+/**
+ * 記事ファイル1本から、お題の台帳と重複の判定に使う値を読む。
+ * content/blog のファイルと、Vercel Blob の記事（同じ形のファイル）の両方に使う。
+ */
+export function ledgerEntry(file, raw) {
+  const fm = raw.match(/^---\n([\s\S]*?)\n---/);
+  const get = (k) => {
+    const m = fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'));
+    return m ? m[1].trim().replace(/^['"]|['"]$/g, '') : '';
+  };
+  return { file, slug: file.replace(/\.md$/, ''), intent: get('intent'), title: get('title'), body: raw };
+}
 
-function existingPosts() {
+export function existingPosts(dir = OUT_DIR) {
   return fs
-    .readdirSync(OUT_DIR)
+    .readdirSync(dir)
     .filter((f) => f.endsWith('.md'))
-    .map((f) => {
-      const raw = fs.readFileSync(path.join(OUT_DIR, f), 'utf8');
-      const fm = raw.match(/^---\n([\s\S]*?)\n---/);
-      const get = (k) => {
-        const m = fm?.[1].match(new RegExp(`^${k}:\\s*(.*)$`, 'm'));
-        return m ? m[1].trim().replace(/^['"]|['"]$/g, '') : '';
-      };
-      return { file: f, slug: f.replace(/\.md$/, ''), intent: get('intent'), title: get('title'), body: raw };
-    });
+    .map((f) => ledgerEntry(f, fs.readFileSync(path.join(dir, f), 'utf8')));
 }
 
 /* ------------------------------------------------------------ 類似度 */
@@ -140,7 +159,8 @@ const NG_PATTERNS = [
   { re: /(おすすめ|オススメ)(です|します|の(一本|ゲーム|タイトル))|一押し|イチオシ/, why: 'スタッフが確認していないゲームのおすすめ' },
 ];
 
-function validate(post) {
+export function validate(post) {
+  loadGames();
   const errs = [];
   const body = post.body ?? '';
   const all = `${post.title} ${post.description} ${body}`;
@@ -211,8 +231,8 @@ function validate(post) {
 
 /* ------------------------------------------------------------ プロンプト */
 
-function buildPrompt(topic, posted) {
-  const pool = games
+export function buildPrompt(topic, posted) {
+  const pool = loadGames()
     .filter((g) => g.popularity > 0)
     .sort((a, b) => b.popularity - a.popularity)
     .slice(0, 120)
@@ -269,7 +289,8 @@ Markdownの見出し(## / ###)、段落、箇条書き(-)、番号つき(1.)、�
 
 /* ------------------------------------------------------------ API */
 
-async function callClaude(prompt) {
+/** timeoutMs … 1回の呼び出しの上限（Vercel の関数から呼ぶときだけ渡す。関数の上限 maxDuration より短く） */
+export async function callClaude(prompt, { timeoutMs } = {}) {
   if (process.env.DRY_RUN_FIXTURE) {
     console.log(`[dry-run] ${process.env.DRY_RUN_FIXTURE} を応答として使います`);
     return JSON.parse(fs.readFileSync(process.env.DRY_RUN_FIXTURE, 'utf8'));
@@ -292,6 +313,7 @@ async function callClaude(prompt) {
       ...(ACCEPTS_TEMPERATURE ? { temperature: 0.7 } : {}),
       messages: [{ role: 'user', content: prompt }],
     }),
+    ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
   });
 
   if (!res.ok) throw new Error(`Claude API ${res.status}: ${(await res.text()).slice(0, 400)}`);
@@ -305,84 +327,131 @@ async function callClaude(prompt) {
   return JSON.parse(m[0]);
 }
 
-/* ------------------------------------------------------------ 実行 */
+/* ------------------------------------------------------------ 1本書いて検査する（CLI と Vercel Cron の共通） */
 
-const posted = existingPosts();
-const used = new Set(posted.map((p) => p.intent));
-const remaining = TOPICS.filter((t) => !used.has(t.intent));
+/** 日本時間の日付（定時の実行が数時間遅れて UTC の日付が前日のままになることがある） */
+export const jstToday = () => new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-if (remaining.length === 0) {
-  // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
-  console.error('未執筆のお題がありません。TOPICS にお題を足してください。');
-  process.exit(1);
-}
-if (remaining.length <= TOPICS_WARN_AT) {
-  console.log(`::warning::未執筆のお題が残り${remaining.length}本です（今日の分を含む）。TOPICS にお題を足してください。`);
-}
+/** 実行の記録の名前に使う、お題の短い id（英小文字・数字。お題の intent から作るので、並べ替えても変わらない） */
+export const topicIdOf = (intent) => `t${crypto.createHash('sha1').update(intent).digest('hex').slice(0, 8)}`;
 
-// 日付から決めるので、同じ日に何度走らせても同じお題になる。
-// 日付は日本時間（定時の実行が数時間遅れて UTC の日付が前日のままになることがある）
-const today = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
-const pick = remaining[crypto.createHash('sha1').update(today).digest()[0] % remaining.length];
-console.log(`お題: ${pick.intent}`);
-
-let post;
-try {
-  post = await callClaude(buildPrompt(pick, posted));
-} catch (e) {
-  console.error(`生成に失敗しました: ${e.message}`);
-  process.exit(1);
+/**
+ * まだ書いていないお題から1つ選ぶ。日付から決めるので、同じ日に何度走らせても同じお題になる。
+ * offset … その日に公開できなかった回数（Vercel Cron の予備の回が、朝に落ちたお題をもう一度選ばないように。CLI は 0）
+ */
+export function pickTopic(posted, today, offset = 0) {
+  const used = new Set(posted.map((p) => p.intent));
+  const remaining = TOPICS.filter((t) => !used.has(t.intent));
+  if (remaining.length === 0) return { remaining, pick: null };
+  const h = crypto.createHash('sha1').update(today).digest()[0];
+  return { remaining, pick: remaining[(h + offset) % remaining.length] };
 }
 
-post.intent = pick.intent;
-post.category = post.category || pick.category;
+export const normalizeSlug = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
 
-const errs = validate(post);
-
-// 既存記事との重複
-const nb = bigrams(post.body ?? '');
-for (const p of posted) {
-  const sim = jaccard(nb, bigrams(p.body));
-  if (sim > 0.45) errs.push(`既存記事「${p.title}」と内容が近すぎる（${(sim * 100) | 0}%）`);
+/** 記事ファイルの中身（前付けつき Markdown）。content/blog のファイルと Vercel Blob の記事で同じ形 */
+export function buildPostFile(post, today) {
+  return [
+    '---',
+    `title: ${JSON.stringify(post.title)}`,
+    `description: ${JSON.stringify(post.description)}`,
+    `date: "${today}"`,
+    `category: ${JSON.stringify(post.category)}`,
+    `intent: ${JSON.stringify(post.intent)}`,
+    `tags: [${(post.tags ?? []).map((t) => JSON.stringify(t)).join(', ')}]`,
+    `games: [${(post.games ?? []).map((g) => JSON.stringify(g)).join(', ')}]`,
+    'source: auto',
+    '---',
+    '',
+    post.body.trim(),
+    '',
+  ].join('\n');
 }
 
-if (errs.length) {
-  console.error('品質ゲートを通らなかったため、記事を書き出しません。');
-  for (const e of errs) console.error(`  x ${e}`);
-  process.exit(1);
+/**
+ * お題を選んで1本書かせ、品質ゲートにかける（ファイルにも Blob にも書かない）。
+ * CLI（下の main → content/blog）と Vercel Cron（scripts/lib/blog-cron.mjs → Vercel Blob）が同じものを使う。
+ *   posted … 既存の記事（ledgerEntry の形。お題の台帳と重複の判定）
+ * 戻り値の status
+ *   ok        … ゲートを全部通った。name（ファイル名から .md を除いたもの＝URL の slug）と text（ファイルの中身）
+ *   rejected  … 品質ゲートに落ちた（errs に理由、post に案）
+ *   error     … API の失敗・JSON が読めない・slug が作れない（errs に理由）
+ *   exhausted … 未執筆のお題が無い
+ */
+export async function generateOne({ posted, today, offset = 0, timeoutMs, log = console.log }) {
+  const { remaining, pick } = pickTopic(posted, today, offset);
+  if (!pick) {
+    // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
+    return { status: 'exhausted', remaining: 0, errs: ['未執筆のお題がありません。TOPICS にお題を足してください。'] };
+  }
+  if (remaining.length <= TOPICS_WARN_AT) {
+    log(`::warning::未執筆のお題が残り${remaining.length}本です（今日の分を含む）。TOPICS にお題を足してください。`);
+  }
+  log(`お題: ${pick.intent}`);
+
+  let post;
+  try {
+    post = await callClaude(buildPrompt(pick, posted), { timeoutMs });
+  } catch (e) {
+    return { status: 'error', topic: pick, remaining: remaining.length, errs: [`生成に失敗しました: ${e.message}`] };
+  }
+
+  post.intent = pick.intent;
+  post.category = post.category || pick.category;
+
+  const errs = validate(post);
+
+  // 既存記事との重複
+  const nb = bigrams(post.body ?? '');
+  for (const p of posted) {
+    const sim = jaccard(nb, bigrams(p.body));
+    if (sim > 0.45) errs.push(`既存記事「${p.title}」と内容が近すぎる（${(sim * 100) | 0}%）`);
+  }
+
+  if (errs.length) return { status: 'rejected', topic: pick, remaining: remaining.length, post, errs };
+
+  const slug = normalizeSlug(post.slug);
+  if (!slug) return { status: 'error', topic: pick, remaining: remaining.length, post, errs: ['slugが作れませんでした。'] };
+  return { status: 'ok', topic: pick, remaining: remaining.length, post, name: `${today}-${slug}`, text: buildPostFile(post, today) };
 }
 
-const slug = String(post.slug || '')
-  .toLowerCase()
-  .replace(/[^a-z0-9-]/g, '-')
-  .replace(/-+/g, '-')
-  .replace(/^-|-$/g, '')
-  .slice(0, 60);
-if (!slug) {
-  console.error('slugが作れませんでした。');
-  process.exit(1);
-}
-const file = path.join(OUT_DIR, `${today}-${slug}.md`);
-if (fs.existsSync(file)) {
-  console.log('同じファイルが既にあります。何もしません。');
-  process.exit(0);
+/* ------------------------------------------------------------ 実行（CLI：content/blog に書く） */
+
+async function main() {
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+  const posted = existingPosts();
+  const today = jstToday();
+  const r = await generateOne({ posted, today });
+
+  if (r.status === 'exhausted' || r.status === 'error') {
+    console.error(r.errs[0]);
+    process.exit(1);
+  }
+  if (r.status === 'rejected') {
+    console.error('品質ゲートを通らなかったため、記事を書き出しません。');
+    for (const e of r.errs) console.error(`  x ${e}`);
+    process.exit(1);
+  }
+
+  const file = path.join(OUT_DIR, `${r.name}.md`);
+  if (fs.existsSync(file)) {
+    console.log('同じファイルが既にあります。何もしません。');
+    process.exit(0);
+  }
+  fs.writeFileSync(file, r.text);
+  console.log(`書き出しました: ${path.relative(ROOT, file)}（${r.post.body.length}字）`);
 }
 
-const fm = [
-  '---',
-  `title: ${JSON.stringify(post.title)}`,
-  `description: ${JSON.stringify(post.description)}`,
-  `date: "${today}"`,
-  `category: ${JSON.stringify(post.category)}`,
-  `intent: ${JSON.stringify(post.intent)}`,
-  `tags: [${(post.tags ?? []).map((t) => JSON.stringify(t)).join(', ')}]`,
-  `games: [${(post.games ?? []).map((g) => JSON.stringify(g)).join(', ')}]`,
-  'source: auto',
-  '---',
-  '',
-  post.body.trim(),
-  '',
-].join('\n');
-
-fs.writeFileSync(file, fm);
-console.log(`書き出しました: ${path.relative(ROOT, file)}（${post.body.length}字）`);
+// `node scripts/generate-blog.mjs` で動かしたときだけ実行する（Vercel の関数や試験から import したときは動かさない）
+if (/generate-blog\.mjs$/.test(process.argv[1] ?? '')) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

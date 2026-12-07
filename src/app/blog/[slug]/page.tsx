@@ -11,15 +11,20 @@ import { articleSchema, breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/se
 
 type Params = { params: Promise<{ slug: string }> };
 
-export function generateStaticParams() {
-  return getAllPosts().map((p) => ({ slug: p.slug }));
+export async function generateStaticParams() {
+  return (await getAllPosts()).map((p) => ({ slug: p.slug }));
 }
 
-export const dynamicParams = false;
+/**
+ * 2026-12-07 から、自動投稿は Vercel Blob に置かれ、ビルドの後に増える → ビルドの時に無かった slug も開けるようにする
+ * （記事が無い slug は notFound で 404）。Cron が公開したら描き直す。届かなかったときのために1時間ごとにも（ISR）
+ */
+export const dynamicParams = true;
+export const revalidate = 3600;
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug } = await params;
-  const post = getPost(slug);
+  const post = await getPost(slug);
   if (!post) return { title: 'ページが見つかりません', robots: { index: false, follow: false } };
 
   return buildMetadata({
@@ -34,12 +39,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 
 export default async function BlogPostPage({ params }: Params) {
   const { slug } = await params;
-  const post = getPost(slug);
+  const post = await getPost(slug);
   if (!post) notFound();
 
   const crumbs = [{ name: 'ホーム', href: '/' }, { name: '読みもの', href: '/blog' }, { name: post.title }];
   const games = post.games.map(getGame).filter((g): g is NonNullable<typeof g> => Boolean(g));
-  const related = relatedPosts(post);
+  const related = await relatedPosts(post);
 
   return (
     <>

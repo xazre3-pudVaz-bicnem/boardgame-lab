@@ -9,8 +9,12 @@ import { CONDITION_SLUGS, GAMES, genreList } from '@/lib/games';
 /**
  * サイトマップ。
  * 本番ドメインが未設定のうちは空を返す（プレビューURLを登録させない）。
+ * 読みものの自動投稿（Vercel Blob。ビルドの後に増える）も載せるため、Cron が公開したら描き直す。
+ * 届かなかったときのために1時間ごとにも（ISR）。
  */
-export default function sitemap(): MetadataRoute.Sitemap {
+export const revalidate = 3600;
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!SITE_URL_CONFIGURED) return [];
 
   const now = new Date();
@@ -31,7 +35,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ['/games/list', 0.5, 'monthly'],
   ];
 
-  const posts = getAllPosts();
+  const posts = await getAllPosts();
 
   return [
     ...fixed.map(([path, priority, changeFrequency]) => ({

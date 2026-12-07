@@ -1,11 +1,21 @@
+# 【2026-12-07 から使っていない】毎日の読みものの自動投稿は Vercel Cron（vercel.json の crons → /api/cron/daily-post）に移した。
+#   GitHub のアカウントの制限で Actions と Vercel への push の通知が止まったため（依頼者の方針：Vercel の中で完結させる）。
+#   中身（店舗情報の整合の確認 → scripts/generate-blog.mjs のお題選び・生成・品質ゲート）は同じで、記事は Vercel Blob に置く。
+#   二重投稿を防ぐため、定時の実行（schedule）は外した。手で動かすと content/blog に書いて main へ push するので、
+#   Vercel Blob の記事と同じ日に2本になりうる → 動かすのは Vercel Cron を止めたときだけ（入力の legacy に yes と入れないと何もしない）。
+#
+# 以下はもとの説明：毎日 10:40 JST（UTC 01:40）に1本だけ生成して main に push する。
+# 品質ゲートを1つでも落ちたら何も書き出さず、そのまま失敗して終わる。
 name: 読みものを1本追加する
 
-# 毎日 10:40 JST（UTC 01:40）に1本だけ生成して main に push する。
-# 品質ゲートを1つでも落ちたら何も書き出さず、そのまま失敗して終わる。
 on:
-  schedule:
-    - cron: '40 1 * * *'
+  # schedule は 2026-12-07 に外した（もとは "40 1 * * *"）。毎日の投稿は Vercel Cron がする
   workflow_dispatch:
+    inputs:
+      legacy:
+        description: "Vercel Cron を止めたときだけ yes（GitHub の方式で content/blog に書いて push する）"
+        required: true
+        default: "no"
 
 permissions:
   contents: write
@@ -16,6 +26,7 @@ concurrency:
 
 jobs:
   generate:
+    if: ${{ inputs.legacy == 'yes' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -5,7 +5,7 @@
 
 - 本番ドメイン: https://www.boardgame-lab.com/
 - 構成: Next.js 15（App Router）＋ TypeScript ＋ Tailwind CSS v4
-- ホスティング: Vercel を想定（全ページを静的生成）
+- ホスティング: Vercel（全ページを静的生成。読みものの一覧・記事・sitemap.xml だけは自動投稿のため ISR）
 
 ---
 
@@ -28,7 +28,10 @@ npm start            # ビルド結果を確認する
 | `RESEND_API_KEY` | フォームを使うなら必須 | お問い合わせフォームの送信（Resend）に使う。下の2つと揃うまではフォームを表示せず、電話・公式LINE・Instagramへの導線だけを出す |
 | `CONTACT_TO_EMAIL` | フォームを使うなら必須 | 問い合わせの受信先。店舗の指定アドレス（2026-11-12 のLINE）を入れる。リポジトリが公開なのでコードには書かない |
 | `CONTACT_FROM_EMAIL` | フォームを使うなら必須 | 送信元。Resend で認証した boardgame-lab.com のアドレス。送るためだけの名前なので、受信箱は作らなくてよい |
-| `ANTHROPIC_API_KEY` | 任意 | 読みもの（/blog）の自動生成。GitHub Actions の Secret に入れる |
+| `ANTHROPIC_API_KEY` | 自動投稿に必須 | 読みもの（/blog）の自動生成（Claude API）。2026-12-07 から Vercel の環境変数（Production。チームの共有の環境変数を、このプロジェクトに紐づけている）。GitHub の方式（使っていない）では Actions の Secret |
+| `CRON_SECRET` | 自動投稿に必須 | Vercel Cron が `Authorization: Bearer` で送る値（Sensitive）。無いと `/api/cron/daily-post` は 401 で何もしない |
+| `BLOB_READ_WRITE_TOKEN` | 自動投稿に必須 | 自動投稿の記事を置く Vercel Blob（非公開のストア）。ストアをプロジェクトにつないだときに Vercel が入れた |
+| `CLAUDE_MODEL` | 任意 | 自動生成のモデル。省略時 `claude-haiku-4-5-20251001` |
 
 ---
 
@@ -269,26 +272,67 @@ npm run games:sync
 `content/blog/*.md` に置いた Markdown がそのまま記事になります。
 `source: manual` は人が書いたもの、`source: auto` は自動生成されたものです。
 
-### 自動生成
+### 自動生成（2026-12-07 から Vercel の中で完結）
 
-`.github/workflows/blog.yml` が毎日 10:40 JST に1本だけ生成し、main に push します。
+GitHub のアカウントの制限（2026-12-05 夕方から）で Actions と Vercel への push の通知が止まったため、
+**毎日の自動生成は Vercel Cron が行い、記事は Vercel Blob（非公開のストア）に置く**（依頼者の方針）。
+GitHub への push も再デプロイも要らない。中身（店舗情報の整合の確認 → お題選び → 生成 → 品質ゲート）は GitHub Actions の方式と同じ。
 
-```bash
-npm run blog:generate                            # 手動で1本作る
-DRY_RUN_FIXTURE=path/to.json npm run blog:generate  # APIを使わずに検証だけする
+```
+Vercel Cron（vercel.json の crons。本番のデプロイだけで動く）
+  毎日 10:40（日本時間）  /api/cron/daily-post
+  予備 15:40             /api/cron/daily-post?slot=backup（同じ path は1つしか登録されないので、クエリで分ける）
+  → src/app/api/cron/daily-post/route.ts（Authorization: Bearer CRON_SECRET を確かめる。maxDuration 800 秒）
+  → scripts/lib/blog-cron.mjs の runDailyPost
+      1. その日（日本時間）の自動投稿が Vercel Blob（blog/posts/<日付>/）か content/blog（前付けに source: auto と date）にあれば、何もしない
+      2. その日の鍵 blog/locks/<日付>.json を「無いときだけ作る」（同時に2つ動かさない。Vercel Cron は同じ回を2回呼ぶことがある）
+      3. 店舗情報の二重管理を確かめる（scripts/check-shop-facts.mjs。ずれていれば書かない）
+      4. 既存の記事（content/blog ＋ Blob）を読み、scripts/generate-blog.mjs の generateOne で1本書いて品質ゲートにかける
+         （お題は日付で決まる。予備の回は、その日に落ちた回数だけ次のお題にずらす）
+      5. 通れば blog/posts/<日付>/<日付>-<slug>.md を置く（content/blog と同じ形・同じファイル名。上書きしない）。
+         落ちれば何も置かない。どの場合も鍵を消す
+  → 公開したら：一覧（/blog）・記事（/blog/<slug>）・sitemap.xml を描き直す（ISR。応答を返したあとに効く。届かなくても1時間ごとに描き直す）
+  → 実行の記録：blog/runs/<日付>/<時刻>-<回>-<結果>-<お題の id>.json（結果は published・skipped・draft・failed。
+    品質ゲートに落ちた日（draft）は、案と理由も残す）
+  → 予備の回：その日の記事があれば、本番の /blog/<slug> が 200・h1 が題名と同じかを公開のドメインで確かめる。
+    出ていなければ描き直しをもう一度指示し、ログ（"blog.verify"）に残す
 ```
 
-次のどれかに引っかかった案は、**ファイルを書き出さずに失敗で終わります。**
+サイトの読み出し（`src/lib/blog.ts` の `getAllPosts`）は、content/blog（手書きの記事）と Blob の記事を合わせる。
+同じ slug・同じ intent は content/blog を優先する。Blob の記事は content/blog と同じ形なので、そのまま `content/blog/` に移してコミットできる。
+
+次のどれかに引っかかった案は、**何も置かずに終わる**（実行の記録に案と理由が残る。予備の回が別のお題でもう一度書く）。
 
 - 本文の長さ・見出しの数が基準から外れている
 - `src/data/shop.ts` にない金額・時刻・徒歩分数を書いた
-- 在庫やイベント開催を断定した／飲食提供があるように書いた／所在地を梅田と書いた
+- 在庫やイベント開催を断定した／飲食提供があるように書いた／所在地を梅田と書いた／特定のゲームを「おすすめ」と書いた
 - 挙げたゲームが実在しない、または本文中の人数がデータと食い違う
 - 内部リンクの行き先が存在しない、リンクが2本未満
 - すでにある記事と内容が近すぎる（2-gram類似が45%超）
 
-お題は `scripts/generate-blog.mjs` の `TOPICS` にあります。
-1記事1クエリで作り、公開済みの `intent` は二度と選ばれません。書くことがなくなったら追記してください。
+お題は `scripts/generate-blog.mjs` の `TOPICS` にあります（20本。2026-12-07 の時点で手書きの記事が4本を使い、残り16本）。
+1記事1クエリで作り、公開済みの `intent` は二度と選ばれません。使い切ると毎回 failed（「未執筆のお題がありません」）になるので、追記してください。
+モデルは `claude-haiku-4-5-20251001`（環境変数 `CLAUDE_MODEL` で変えられる）。
+
+#### 確かめる・手で動かす・止める
+
+- 結果：Vercel のダッシュボード → boardgame-lab → Storage → Blob のストア → Browse の `blog/runs/<日付>/`（記事は `blog/posts/<日付>/`）。
+  Logs で `blog.daily` を検索しても見られる（本文は出さない）
+- 手で動かす（本番の Cron と同じ呼び出し）：リンク済みのフォルダで `vercel crons run /api/cron/daily-post`。その日の記事があれば公開の確認だけ
+- 書いて検査するだけ：`CRON_SECRET` を付けて `/api/cron/daily-post?dry=1`（保存しない。案を応答に出す）
+- 止める：`vercel.json` の `crons` を外して公開し直す（ダッシュボードの Settings → Cron Jobs で止めることもできる）
+- 公開した記事を取り下げる：Blob の `blog/posts/<日付>/<日付>-<slug>.md` を消す（Blob の一覧のキャッシュとページの描き直しがそれぞれ1時間ごとなので、一覧・記事・sitemap.xml から消えるまで最長2時間ほど）。
+  その日のうちに予備の回が新しい記事を書かないようにするなら、Cron を止めてから
+
+```bash
+npm run blog:test                                   # 偽の Claude API とメモリーの Blob で、自動投稿の流れを確かめる（外部に何も送らない）
+DRY_RUN_FIXTURE=path/to.json npm run blog:generate  # APIを使わずに検証だけする（content/blog に書く）
+```
+
+#### （使っていない）GitHub Actions の方式（〜2026-12-05）
+
+`.github/workflows/blog.yml` が毎日 10:40 JST に `npm run blog:generate`（content/blog に1本書く）→ `npm run build` → main に push していた。
+2026-12-07 に schedule を外した。手で動かすときは入力の `legacy` に `yes` と入れる（Vercel Cron を止めたときだけ。2つの方式を同時に動かさない）。
 
 ---
 

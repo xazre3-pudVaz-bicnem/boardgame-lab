@@ -15,9 +15,15 @@ export const metadata: Metadata = buildMetadata({
 
 const crumbs = [{ name: 'ホーム', href: '/' }, { name: '読みもの' }];
 
-export default function BlogIndexPage() {
-  const posts = getAllPosts();
-  const categories = postCategories();
+/**
+ * 自動投稿（Vercel Blob）はビルドの後に増える。Cron が公開したら描き直す（revalidateTag・revalidatePath）。
+ * それが届かなかったときのために、1時間ごとにも描き直す（ISR）
+ */
+export const revalidate = 3600;
+
+export default async function BlogIndexPage() {
+  const posts = await getAllPosts();
+  const categories = await postCategories();
 
   return (
     <>
