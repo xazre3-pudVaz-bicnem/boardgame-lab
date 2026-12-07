@@ -12,7 +12,7 @@
  * 候補は機械で確かめ、通らないものは捨てる（理由は実行の記録に残す）：
  *   形（項目・長さ・カテゴリ）／id（intent から作る。前に使ったものと同じなら不可）／禁止の言葉（記事の品質ゲートの
  *   禁止表現と、勧める・順位をつける言葉・イベントや時期・料金や営業案内・評価）／数字（「◯人」以外）／ゲームの名前
- *   （ゲームのページが受け持つ）／factsUsed（下の factSheet の id だけ）／ほかのお題・記事・ページとの重なり
+ *   （ゲームのページが受け持つ。仕組みの言葉の一部〔セットコレクションの「セット」〕は数えない）／factsUsed（下の factSheet の id だけ）／ほかのお題・記事・ページとの重なり
  *   （題名は 2-gram の Dice 係数。しきい値は人が書いたお題の題名どうしの最大値＋0.05（0.5 を超えない）。
  *    intent は語の集まりが同じか、片方がもう片方に含まれるもの）
  *
@@ -162,19 +162,56 @@ export const TOPIC_BANNED = [
   { re: /口コミ|レビュー|評判|評価/, why: '評価・口コミの話題' },
 ];
 
+/** 仕組み・ジャンルの言葉（「場札の獲得（ドラフト / リミテッド）」は「ドラフト」「リミテッド」なども） */
+function vocabulary() {
+  const vocab = new Set();
+  const add = (w) => {
+    const t = String(w ?? '').normalize('NFKC').toLowerCase().trim();
+    if ([...t].length >= 2) vocab.add(t);
+  };
+  for (const g of loadGames()) {
+    for (const w of [...(g.mechanics ?? []), g.genreLabel]) {
+      add(w);
+      for (const part of String(w ?? '').split(/[()（）/／・\s]+/)) add(part);
+    }
+  }
+  return [...vocab];
+}
+
 /** ゲームの名前（お題にしない。各ゲームのページが受け持つ。3文字以上の日本語名と、4文字以上の英語名） */
-function gameNames() {
+function gameNames(vocab) {
   const names = new Set();
   for (const g of loadGames()) {
     if (g.nameJa && [...g.nameJa].length >= 3) names.add(String(g.nameJa).normalize('NFKC').toLowerCase());
     if (g.nameEn && g.nameEn.length >= 4) names.add(String(g.nameEn).normalize('NFKC').toLowerCase());
   }
   // 仕組み・ジャンルの言葉と同じ名前のゲームは、名前として数えない（「ブラフ」の話題を落とさないため）
-  const vocab = new Set();
-  for (const g of loadGames()) for (const w of [...(g.mechanics ?? []), g.genreLabel]) vocab.add(String(w ?? '').normalize('NFKC').toLowerCase());
   for (const v of vocab) names.delete(v);
   return [...names];
 }
+
+/**
+ * 文の中のゲームの名前。仕組みの言葉の一部として出てくるものは数えない
+ * （ゲーム「セット」と仕組み「セットコレクション」。2026-12-07 の本番の補充で、セットコレクションのお題が落ちていた）
+ */
+export function namedGame(text, names, vocab) {
+  for (const n of names) {
+    for (let i = text.indexOf(n); i >= 0; i = text.indexOf(n, i + 1)) {
+      const inside = vocab.some((v) => {
+        if (v.length <= n.length) return false;
+        for (let j = text.indexOf(v, Math.max(0, i + n.length - v.length)); j >= 0 && j <= i; j = text.indexOf(v, j + 1)) {
+          if (j + v.length >= i + n.length) return true;
+        }
+        return false;
+      });
+      if (!inside) return n;
+    }
+  }
+  return null;
+}
+
+/** ほかのページの題名との近さは「ボードゲーム」を除いて測る（短い題名だと、この語だけで近く見える） */
+const withoutBoardgame = (s) => String(s ?? '').replace(/ボードゲーム|ボドゲ/g, '');
 
 /* ------------------------------------------------------------ 確かめる */
 
@@ -185,7 +222,8 @@ function gameNames() {
  */
 export function validateCandidates(candidates, { existing, usedIds, owned = [], now = new Date() }) {
   const facts = factSheet();
-  const names = gameNames();
+  const vocab = vocabulary();
+  const names = gameNames(vocab);
   const { threshold } = titleThreshold();
   const accepted = [];
   const rejected = [];
@@ -217,7 +255,7 @@ export function validateCandidates(candidates, { existing, usedIds, owned = [], 
     for (const ng of TOPIC_BANNED) if (ng.re.test(`${intent} ${title}`) || ng.re.test(searchIntent.replace(/選$/, ''))) reasons.push(`お題に使わない言葉: ${ng.why}`);
     if (/[0-9０-９]/.test(`${intent} ${title}`.replace(/[0-9０-９]+人/g, ''))) reasons.push('数字（「◯人」以外）');
     const lower = `${intent} ${title}`.normalize('NFKC').toLowerCase();
-    const named = names.find((n) => lower.includes(n));
+    const named = namedGame(lower, names, vocab);
     if (named) reasons.push(`ゲームの名前「${named}」（ゲームのページが受け持つ）`);
 
     // 根拠
@@ -241,7 +279,7 @@ export function validateCandidates(candidates, { existing, usedIds, owned = [], 
     // ほかのページが受け持つ検索意図
     for (const o of owned) {
       const hit = (o.keywords ?? []).find((k) => ownedBy(intent, k));
-      const near = o.title && dice(title, o.title) >= threshold;
+      const near = o.title && dice(withoutBoardgame(title), withoutBoardgame(o.title)) >= threshold;
       if (hit || near) {
         reasons.push(`${o.path} が受け持つ検索意図（${hit ?? o.title}）`);
         break;

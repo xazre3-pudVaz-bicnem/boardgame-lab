@@ -502,6 +502,26 @@ try {
   assert.equal(dupAgain.accepted.length, 0, '同じ候補は2回足さない');
   ok(`お題の候補の検査：${BAD_CANDIDATES.length}種類の不合格を落とし、3本を採る（題名のしきい値 ${threshold}＝人が書いたお題どうしの最大 ${measuredMax}＋0.05）`);
 
+  // A1b. 2026-12-07 の本番の補充で落ちた2本：仕組みの言葉の一部のゲーム名（ゲーム「セット」と「セットコレクション」）と、
+  //      ほかのページの短い題名（「2人で遊ぶボードゲーム」）に「ボードゲーム」の語だけで近く見えたもの。どちらも採る。本物のゲーム名は落とす
+  const FOR_TWO = [{ path: '/games/for-two', title: '2人で遊ぶボードゲーム', keywords: ['2人 ボードゲーム', '2人専用 ボードゲーム'] }];
+  const hasSetGame = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/games.json'), 'utf8')).games.some((g) => g.nameJa === 'セット');
+  const v2 = auto.validateCandidates(
+    [
+      T('ボードゲーム セットコレクション とは', 'セットコレクションという遊び。集める面白さの正体', '用語', { factsUsed: [fid('mechanic:')] }),
+      T('ボードゲーム 喋らない 遊び方', 'しゃべらないで遊ぶボードゲーム。静かに楽しむ方法', '遊び方'),
+      T('ボードゲーム 2人 ボードゲーム', '二人で遊ぶゲームの探し方を考える', '選び方'),
+      ...(hasSetGame ? [T('セット 遊び方 コツ', 'セットを遊ぶ前に知っておきたいこと', '遊び方')] : []),
+    ],
+    { existing: gen.TOPICS, usedIds: new Set(usedIds), owned: FOR_TWO },
+  );
+  assert.deepEqual(v2.accepted.map((x) => x.intent), ['ボードゲーム セットコレクション とは', 'ボードゲーム 喋らない 遊び方'], JSON.stringify(v2.rejected));
+  assert.ok(v2.rejected[0].reasons.some((r) => /\/games\/for-two が受け持つ/.test(r)), JSON.stringify(v2.rejected[0]));
+  if (hasSetGame) assert.ok(v2.rejected[1].reasons.some((r) => r.includes('ゲームの名前「セット」')), JSON.stringify(v2.rejected[1]));
+  assert.equal(auto.namedGame('セットコレクションとセット', ['セット'], ['セットコレクション']), 'セット', '仕組みの言葉の外に出てくれば数える');
+  assert.equal(auto.namedGame('セットコレクションの考え方', ['セット'], ['セットコレクション']), null);
+  ok('仕組みの言葉の一部のゲーム名（セットコレクションの「セット」）と、「ボードゲーム」の語だけの近さでは落とさない');
+
   // A2. 人が書いたお題が先。使い切ったら自動のお題を古い順に
   const autoA = { ...v.accepted[1], createdAt: '2026-12-01T00:00:00.000Z' };
   const autoB = { ...v.accepted[0], createdAt: '2026-12-02T00:00:00.000Z' };
