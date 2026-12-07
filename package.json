@@ -12,6 +12,7 @@
     "check:games": "node scripts/check-games.mjs",
     "blog:generate": "node scripts/generate-blog.mjs",
     "blog:test": "node scripts/test-blog-blob.mjs",
+    "season:test": "node --test scripts/test-season-guard.mjs",
     "check:shop": "node scripts/check-shop-facts.mjs",
     "check": "node scripts/check-games.mjs && node scripts/check-shop-facts.mjs && tsc --noEmit",
     "games:sync": "node scripts/sync-games.mjs",

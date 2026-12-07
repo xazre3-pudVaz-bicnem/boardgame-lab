@@ -27,6 +27,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { inSeason, seasonOf } from './lib/season-guard.mjs';
+import { SITE_SEASON } from './lib/site-season.mjs';
 
 const ROOT = process.cwd();
 const OUT_DIR = path.join(ROOT, 'content/blog');
@@ -538,6 +540,9 @@ export const topicIdOf = (intent) => `t${crypto.createHash('sha1').update(intent
  * offset  … 1 の並びをずらす数（CLI は 0）
  * exclude … 選ばないお題の id（topicIdOf）。その日に公開できなかったお題（同じ日には同じお題を書き直さない）
  */
+/** お題の題名と検索語から読んだ季節が、その日に選べる時期か（季節の言葉が無ければいつでも） */
+export const topicInSeason = (t, today) => inSeason(seasonOf(`${t.title ?? ''} ${t.intent ?? ''}`, SITE_SEASON).months, today);
+
 export function pickTopic(posted, today, offset = 0, { exclude = new Set(), autoTopics = [] } = {}) {
   const used = new Set(posted.map((p) => p.intent));
   const curated = TOPICS.filter((t) => !used.has(t.intent));
@@ -547,8 +552,12 @@ export function pickTopic(posted, today, offset = 0, { exclude = new Set(), auto
     .filter((t) => t && t.intent && !used.has(t.intent))
     .sort((a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')));
   const remaining = [...curated, ...auto];
-  const pick = [...rotated, ...auto].find((t) => !exclude.has(topicIdOf(t.intent))) ?? null;
-  return { remaining, curatedLeft: curated.length, autoLeft: auto.length, pick };
+  // 季節の合わないお題は今日は選ばない（使い切りにも失敗にもしない。季節が来たら、元の順のまま選ばれる）。2026-12-08 round4
+  const deferred = remaining.filter((t) => !topicInSeason(t, today));
+  const deferredSet = new Set(deferred);
+  const selectable = remaining.filter((t) => !deferredSet.has(t));
+  const pick = [...rotated, ...auto].find((t) => !deferredSet.has(t) && !exclude.has(topicIdOf(t.intent))) ?? null;
+  return { remaining, selectable, seasonDeferred: deferred, curatedLeft: curated.length, autoLeft: auto.length, pick };
 }
 
 export const normalizeSlug = (s) =>
@@ -616,7 +625,7 @@ export async function generateOne({
   fixRounds = MAX_FIX_ROUNDS,
   deadline,
 }) {
-  const { remaining, pick } = pickTopic(posted, today, offset, { exclude, autoTopics });
+  const { remaining, selectable, seasonDeferred, pick } = pickTopic(posted, today, offset, { exclude, autoTopics });
   if (!pick) {
     // 何もせずに緑で終わると、お題が尽きたことに誰も気づかない。失敗にして知らせる
     return { status: 'exhausted', remaining: remaining.length, calls: [], errs: ['未執筆のお題がありません（自動で足すお題も尽きています）。'] };
@@ -628,7 +637,7 @@ export async function generateOne({
 
   const calls = [];
   const rounds = [];
-  const base = { topic: pick, remaining: remaining.length, calls, rounds };
+  const base = { topic: pick, remaining: remaining.length, selectable: selectable.length, seasonDeferred: seasonDeferred.map((t) => t.title), calls, rounds };
   const call = async (kind, prompt) => {
     const left = deadline ? deadline - Date.now() : Infinity;
     if (left < 30_000) throw new Error('時間の予算が残っていないため呼び出しませんでした');

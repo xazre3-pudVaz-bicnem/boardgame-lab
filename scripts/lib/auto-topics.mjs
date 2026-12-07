@@ -22,6 +22,8 @@
  *   blog/runs/<日付>/<時刻>-topics-<added|skipped|failed>.json … 実行の記録（件数・採った題名・捨てた理由・使った量・費用・秒）
  */
 import { CATEGORIES, EFFORT, MODEL, NG_PATTERNS, SHOP_FACTS, TOPICS, callClaude, costOf, loadGames, pickTopic, topicIdOf } from '../generate-blog.mjs';
+import { fitsUseWindow, seasonOf, seasonPromptLine, windowMonths } from './season-guard.mjs';
+import { SITE_SEASON } from './site-season.mjs';
 import { LOCKS_PREFIX, RUNS_PREFIX, jstDate, jstTime, parseRunPath, runPath } from './blog-blob.mjs';
 
 export const TOPICS_AUTO_PATH = 'blog/state/topics-auto.json';
@@ -220,7 +222,7 @@ const withoutBoardgame = (s) => String(s ?? '').replace(/ボードゲーム|ボ�
  * ctx: { existing: [{intent,title}]（人が書いたお題・自動のお題・記事）, usedIds: Set（前に使った id）,
  *        owned: [{ path, keywords: string[], title?: string }]（ほかのページが受け持つ検索意図）, now: Date }
  */
-export function validateCandidates(candidates, { existing, usedIds, owned = [], now = new Date() }) {
+export function validateCandidates(candidates, { existing, usedIds, owned = [], now = new Date(), today, win }) {
   const facts = factSheet();
   const vocab = vocabulary();
   const names = gameNames(vocab);
@@ -257,6 +259,15 @@ export function validateCandidates(candidates, { existing, usedIds, owned = [], 
     const lower = `${intent} ${title}`.normalize('NFKC').toLowerCase();
     const named = namedGame(lower, names, vocab);
     if (named) reasons.push(`ゲームの名前「${named}」（ゲームのページが受け持つ）`);
+
+    // 季節（記事になりそうな月に合わないお題は捨てる。季節の言葉が無ければ通る）
+    if (today) {
+      const sea = seasonOf(`${title} ${intent}`, SITE_SEASON);
+      if (!fitsUseWindow(sea.months, today, win)) {
+        const ms = windowMonths(today, win);
+        reasons.push(`季節が合わない（${sea.words.join('・')}：${sea.months.join('・')}月。この題材は${ms[0]}月〜${ms[ms.length - 1]}月ごろに記事になる）`);
+      }
+    }
 
     // 根拠
     const unknown = factsUsed.filter((f) => !facts.has(f));
@@ -300,16 +311,11 @@ export function validateCandidates(candidates, { existing, usedIds, owned = [], 
 
 /* ------------------------------------------------------------ プロンプト */
 
-const season = (today) => {
-  const m = Number(today.slice(5, 7));
-  return m <= 2 || m === 12 ? '冬' : m <= 5 ? '春' : m <= 8 ? '夏' : '秋';
-};
-
-export function buildTopicsPrompt({ today, existingTopics, posted, failed, owned, count = 16 }) {
+export function buildTopicsPrompt({ today, existingTopics, posted, failed, owned, count = 16, win }) {
   const facts = factSheet();
   return `あなたは大阪・中津のボードゲームプレイスペース「${SHOP_FACTS.name}」の読みもの（/blog）の編集者です。
 これから書くコラムのお題を${count}本考えてください。1本のお題は、1つの検索意図（検索する人が知りたいこと）に答える記事1本になります。
-今日は ${today}（日本時間）、季節は${season(today)}です（季節は参考です。季節や時期に頼るお題にはしないでください）。
+今日は ${today}（日本時間）です。${seasonPromptLine(today, win)}
 
 # お題の決まり（機械で確かめます。外れた候補は捨てます）
 - いつ読んでも古くならないお題にする。料金・日付・キャンペーン・イベント・季節行事・新作の話題にしない。
@@ -383,7 +389,7 @@ export async function recentFailedTopicIds(ops, today, days = 14) {
 }
 
 /** 未使用のお題の数（人が書いたもの＋自動で足したもの。記事の intent になっていないもの） */
-export const unusedTopicCount = (posted, autoTopics, today) => pickTopic(posted, today, 0, { autoTopics }).remaining.length;
+export const unusedTopicCount = (posted, autoTopics, today) => pickTopic(posted, today, 0, { autoTopics }).selectable.length;
 
 /**
  * お題を足す（鍵を持っている間だけ書く）。未使用が target 以上になるまで、最大 maxCalls 回 Claude を呼ぶ。
@@ -439,7 +445,7 @@ export async function replenishTopics({
     let lastError = null;
     for (let i = 0; i < maxCalls && unused < target; i++) {
       const existing = [...allTopics, ...accepted, ...posted.map((p) => ({ intent: p.intent, title: p.title }))];
-      const prompt = buildTopicsPrompt({ today, existingTopics: [...allTopics, ...accepted], posted, failed, owned, count: Math.min(20, Math.max(12, target - unused + 4)) });
+      const prompt = buildTopicsPrompt({ today, existingTopics: [...allTopics, ...accepted], posted, failed, owned, count: Math.min(20, Math.max(12, target - unused + 4)), win: { from: unused, to: unused + 45 } });
       let json;
       const t0 = Date.now();
       try {
@@ -452,7 +458,7 @@ export async function replenishTopics({
         log(lastError);
         break;
       }
-      const v = validateCandidates(json?.topics, { existing, usedIds, owned, now: now() });
+      const v = validateCandidates(json?.topics, { existing, usedIds, owned, now: now(), today, win: { from: unused, to: unused + 45 } });
       accepted.push(...v.accepted);
       rejected.push(...v.rejected);
       unused += v.accepted.length;

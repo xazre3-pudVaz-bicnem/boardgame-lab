@@ -235,6 +235,8 @@ export async function runDailyPost({
   /** @type {any} */
   let replenished;
   let note;
+  /** @type {any} */
+  let seasonDeferred;
   const done = (r) => ({
     model: MODEL,
     effort: EFFORT,
@@ -244,6 +246,7 @@ export async function runDailyPost({
     calls: attempts.reduce((n, a) => n + a.calls.length, 0),
     costUsd: Math.round(attempts.reduce((t, a) => t + (a.costUsd ?? 0), 0) * 10000) / 10000,
     ...(replenished ? { replenished } : {}),
+    ...(seasonDeferred ? { seasonDeferred: seasonDeferred.count, seasonDeferredTitles: seasonDeferred.titles } : {}),
     ...(note ? { note } : {}),
     durationMs: Date.now() - started,
   });
@@ -280,7 +283,8 @@ export async function runDailyPost({
           break;
         }
       }
-      let { pick } = pickTopic(posted, today, 0, { exclude, autoTopics });
+      let { pick, seasonDeferred: deferredNow } = pickTopic(posted, today, 0, { exclude, autoTopics });
+      seasonDeferred = { count: deferredNow.length, titles: deferredNow.slice(0, 5).map((t) => t.title) };
       if (!pick && replenish && !replenished) {
         log('選べるお題が無いため、お題を足してから続けます');
         const r = await replenish({ posted, today }).catch((e) => ({ status: 'failed', reason: String(e?.message ?? e).slice(0, 300) }));
