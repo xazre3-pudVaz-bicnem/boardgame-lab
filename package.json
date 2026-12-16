@@ -19,6 +19,7 @@
     "images:fetch": "node scripts/fetch-game-images.mjs && node scripts/build-game-images.mjs && node scripts/build-games.mjs"
   },
   "dependencies": {
+    "@vercel/analytics": "^1.6.1",
     "@vercel/blob": "^2.9.0",
     "next": "^15.5.29",
     "react": "^19.1.1",

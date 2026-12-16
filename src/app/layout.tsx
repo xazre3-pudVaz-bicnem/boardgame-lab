@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
+import { Analytics } from '@vercel/analytics/next';
 import './globals.css';
+import CvTracker from '@/components/CvTracker';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Reveal from '@/components/Reveal';
@@ -65,6 +67,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </main>
         <Footer />
         <Reveal />
+        {/* アクセス解析（Cookieを使わない Vercel Web Analytics）と、予約・問い合わせのクリックの計測 */}
+        <Analytics />
+        <CvTracker />
         <JsonLd data={organizationSchema()} />
         <JsonLd data={websiteSchema()} />
         <JsonLd data={localBusinessSchema()} />

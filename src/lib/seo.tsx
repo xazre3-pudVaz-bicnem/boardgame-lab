@@ -183,6 +183,38 @@ export function faqSchema(items: { q: string; a: string }[]) {
   };
 }
 
+/**
+ * 店舗のイベント1件。名前・日時は店舗のカレンダー（src/data/calendar.ts）のものだけを使う。
+ * 内容・参加費が分かっているもの（テストプレイ会）だけ description と offers を付ける。
+ */
+export function eventSchema(e: { name: string; startDate: string; url: string; description?: string; price?: number }) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'Event',
+    name: e.name,
+    startDate: e.startDate,
+    eventStatus: 'https://schema.org/EventScheduled',
+    eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
+    location: {
+      '@type': 'Place',
+      name: `${shop.name}（${shop.nameJa}）`,
+      address: {
+        '@type': 'PostalAddress',
+        postalCode: shop.address.postalCode,
+        addressRegion: shop.address.region,
+        addressLocality: shop.address.city,
+        streetAddress: shop.address.street,
+        addressCountry: 'JP',
+      },
+    },
+    organizer: { '@type': 'Organization', name: `${shop.name}（${shop.nameJa}）`, url: SITE_URL },
+    image: [abs('/og-image.jpg')],
+    url: e.url,
+    ...(e.description ? { description: e.description } : {}),
+    ...(e.price != null ? { offers: { '@type': 'Offer', price: e.price, priceCurrency: 'JPY', url: e.url } } : {}),
+  };
+}
+
 export function itemListSchema(items: { name: string; href: string }[], listName: string) {
   return {
     '@context': 'https://schema.org',

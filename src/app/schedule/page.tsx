@@ -3,10 +3,10 @@ import Link from 'next/link';
 import Photo from '@/components/Photo';
 import { ClosedDays, MonthEventList } from '@/components/events/MonthEvents';
 import { Breadcrumbs, Button, Container } from '@/components/ui';
-import { currentCalendar, monthLabel } from '@/data/calendar';
+import { currentCalendar, type MonthCalendar, monthLabel, upcomingEvents } from '@/data/calendar';
 import { newsByDate } from '@/data/news';
-import { shop } from '@/data/shop';
-import { breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/seo';
+import { abs, shop } from '@/data/shop';
+import { breadcrumbSchema, buildMetadata, eventSchema, JsonLd } from '@/lib/seo';
 
 /*
  * その月の営業カレンダー（src/data/calendar.ts）を出しているので、1時間ごとに作り直す（ISR）。
@@ -15,7 +15,7 @@ import { breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/seo';
 export const revalidate = 3600;
 
 export const metadata: Metadata = buildMetadata({
-  title: 'イベント・営業カレンダー｜ボドゲ会・テストプレイ会・貸切｜大阪・中津 BODOlab.',
+  title: 'ボドゲ会・イベント・営業カレンダー｜テストプレイ会・貸切｜大阪・梅田中津 BODOlab.',
   description:
     'BODOlab.のイベントと営業カレンダー。月ごとのボドゲ会の予定と定休日、自作ボードゲームのテストプレイ会「ボドラボテスプ塾」（参加費500円・TwiPlaで申し込み）、貸切のご相談について。',
   path: '/schedule',
@@ -24,13 +24,30 @@ export const metadata: Metadata = buildMetadata({
 const crumbs = [{ name: 'ホーム', href: '/' }, { name: 'イベント・営業カレンダー' }];
 const ev = shop.testPlayEvent.value;
 
+/** カレンダーのこれからのイベント。テストプレイ会だけは内容と参加費が分かっているので、それも付ける */
+function eventsSchema(cal: MonthCalendar) {
+  return upcomingEvents(cal).map((e) =>
+    e.href === '/schedule#test-play'
+      ? eventSchema({ name: ev.name, startDate: e.startDate, url: abs(e.href), description: ev.notes[0], price: ev.fee })
+      : eventSchema({
+          name: e.title,
+          startDate: e.startDate,
+          url: abs('/schedule#calendar'),
+          // カレンダーに書かれた補足（「この日は予約不可」など）はそのまま伝える
+          ...(e.note ? { description: `${e.title}（${e.note}）` } : {}),
+        }),
+  );
+}
+
 export default function SchedulePage() {
   const pastEvents = newsByDate().filter((n) => n.category === 'イベント');
   const cal = currentCalendar();
+  const events = cal ? eventsSchema(cal) : [];
 
   return (
     <>
       <JsonLd data={breadcrumbSchema(crumbs)} />
+      {events.length ? <JsonLd data={events} /> : null}
 
       <div className="bg-paper-2 pt-24 pb-16 sm:pt-28 sm:pb-24">
         <Container>
@@ -118,7 +135,7 @@ export default function SchedulePage() {
               <p className="mt-3 text-[0.95rem] leading-[1.95] text-ink-soft">{shop.pricing.privateHire.value}</p>
               <p className="mt-2 text-[0.95rem] leading-[1.95] text-ink-soft">ご希望の日時と人数を添えて、お問い合わせフォームからご相談ください。</p>
               <div className="mt-5 flex flex-wrap gap-3">
-                <Button href="/contact" variant="outline">
+                <Button href="/contact?type=group" variant="outline">
                   貸切について相談する
                 </Button>
                 <Button href="/scene/group" variant="ghost">

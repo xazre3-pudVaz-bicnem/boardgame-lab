@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import HoursChangeNote from '@/components/HoursChangeNote';
 import Photo from '@/components/Photo';
+import PriceByHours from '@/components/PriceByHours';
 import ShareNow from '@/components/ShareNow';
 import { FaqList } from '@/components/home/HomeFaq';
 import { Breadcrumbs, Button, Container, Eyebrow, PageHeader } from '@/components/ui';
@@ -88,6 +89,8 @@ export default function SystemPage() {
                 相席可は、ほかのお客様と同じテーブルで遊ぶことを希望される場合の料金です。相席は選択制なので、お連れ様だけで過ごしたい日は通常料金でご利用ください。
                 上限の金額を超えて料金がかかることはありません。
               </p>
+
+              <PriceByHours className="mt-8 max-w-xl" />
 
               <ul className="mt-8 max-w-2xl list-disc space-y-2 pl-5 text-[0.92rem] leading-[1.9] text-ink-soft marker:text-ink-faint">
                 <li>

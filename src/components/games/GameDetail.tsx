@@ -2,24 +2,104 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import GameImage from '@/components/GameImage';
 import { GameGrid } from '@/components/GameCard';
-import { Breadcrumbs, Button, Container } from '@/components/ui';
+import PlayHere, { contactHrefFor, stockCheckedText } from '@/components/games/PlayHere';
+import { Breadcrumbs, Button, Chip, Container } from '@/components/ui';
 import { abs, shop, SITE_URL } from '@/data/shop';
 import { ageText, CONTENT_TYPE_LABEL, type Game, getGame, RELATED_LABEL, relatedGroups, STAFF_KIND_LABEL, staffKindsOf } from '@/lib/games';
 import { STAFF_KIND_HREF } from '@/components/games/StaffPicks';
-import { breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/seo';
+import { breadcrumbSchema, buildMetadata, faqSchema, JsonLd } from '@/lib/seo';
 
 /* ----------------------------------------------------------------- metadata */
 
+/** 店内で遊べる前提で案内してよいか（店内に無いと記録したもの・単体で遊べない拡張は除く） */
+const playable = (game: Game) => game.stock !== 'unavailable' && !game.requiresBaseGame;
+
+/** 概要の文を、文の切れ目で max 字以内に収める（1文目だけで超えるときは切って…を付ける） */
+function clip(text: string, max: number) {
+  let out = '';
+  for (const s of text.split(/(?<=。)/)) {
+    if ((out + s).length > max) break;
+    out += s;
+  }
+  if (out) return out;
+  return `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+/**
+ * ゲーム名で検索した人に、検索結果の時点で「大阪で遊べる」ことが伝わるようにする。
+ * ゲーム名は必ず先頭に置き、人数・時間は残す（いま検索から来ている人の多くが見ている情報のため）。
+ * description は120字前後に収める。
+ */
 export function gameMetadata(game: Game): Metadata {
   const facts = [game.playersLabel, game.timeLabel].filter(Boolean).join('・');
   const kind = CONTENT_TYPE_LABEL[game.contentType];
+  const name = `${game.nameJa}${kind ? `（${kind}）` : ''}`;
+  const where = playable(game) ? '大阪・梅田中津で遊べる' : '大阪・梅田中津';
+
+  const head = `${name}${facts ? `（${facts}）` : ''}の${game.howToPlay && !game.rulesUnknown ? '遊び方と' : ''}紹介。`;
+  const tail =
+    game.stock === 'unavailable'
+      ? '現在は店内にありませんが、お取り寄せのご相談は承ります。'
+      : `大阪・中津のBODOlab.なら、スタッフのルール説明つきで遊べます（1時間${shop.pricing.unit.value.normal}円）。`;
+  const body = clip(game.overview, Math.max(20, 120 - head.length - tail.length));
+
   return buildMetadata({
-    title: `${game.nameJa}${kind ? `（${kind}）` : ''}｜${facts ? `${facts}｜` : ''}ボードゲーム｜大阪・中津 BODOlab.`,
-    description: `${game.nameJa}の人数・プレイ時間・遊び方の概要。${game.overview.slice(0, 70)}${game.overview.length > 70 ? '…' : ''}`,
+    title: `${name}｜${facts ? `${facts}の` : ''}ボードゲーム｜${where} BODOlab.`,
+    description: `${head}${body}${tail}`,
     path: `/games/${game.slug}`,
     // 単体で遊べない拡張、ルールや人数が確認できていないページは、品質確認まで検索に載せない
     noindex: !game.indexable,
   });
+}
+
+/* ----------------------------------------------------------------- FAQ */
+
+/**
+ * このゲームについての質問と答え。数字は取得した事実（ボドゲーマの登録情報）だけを使い、
+ * 店舗の情報は shop.ts の確認済みのものだけを使う。画面とFAQPageの構造化データで同じものを出す。
+ */
+export function gameFaq(game: Game): { q: string; a: string }[] {
+  const n = game.nameJa;
+  const u = shop.pricing.unit.value;
+  const items: { q: string; a: string }[] = [];
+
+  if (game.playersLabel) {
+    // 3人以上が要るゲームは、人数が足りないときの相席の案内を足す（店内で遊べる前提のときだけ）
+    const share =
+      game.players && game.players.min >= 3 && game.stock !== 'unavailable'
+        ? `${game.players.min}人そろわないときは、BODOlab.の受付で「相席可」を選ぶと、ほかのお客様と同じ卓で遊べます（相席は1時間${u.share}円）。`
+        : '';
+    items.push({
+      q: `${n}は何人で遊べますか？`,
+      a: `${game.playersLabel}で遊べます${game.timeLabel ? `。プレイ時間は${game.timeLabel}です` : ''}（ボドゲーマの登録情報）。${share}`,
+    });
+  }
+  const age = ageText(game);
+  if (age) {
+    items.push({
+      q: `${n}は何歳から遊べますか？`,
+      a: `対象年齢は${age.replace('〜', '以上')}です（ボドゲーマの登録情報）。BODOlab.では、中学生以下のお子様のご利用に成人の保護者の同伴が必要です。`,
+    });
+  }
+  if (game.stock !== 'unavailable') {
+    const where =
+      game.stock === 'available'
+        ? `大阪・中津のボードゲームプレイスペースBODOlab.の店内にあります${stockCheckedText(game)}。`
+        : '大阪・中津のボードゲームプレイスペースBODOlab.で遊べます。取り扱いは入れ替わることがあるので、確実に遊びたい日は事前にお問い合わせください。';
+    items.push({
+      q: `${n}はどこで遊べますか？`,
+      a: `${where}BODOlab.は中津駅から徒歩${shop.access[0].minutes}分、阪急大阪梅田駅から徒歩${shop.access[1].minutes}分です。料金は1時間${u.normal}円（相席可は${u.share}円）です。`,
+    });
+    items.push({
+      q: `${n}のルールを知らなくても遊べますか？`,
+      a: 'はい。BODOlab.の店内では、スタッフがルールを説明します。事前の準備はいりません。',
+    });
+  }
+  items.push({
+    q: `${n}は買えますか？`,
+    a: '在庫は、店頭か公式LINEでお問い合わせください。取り置き（最大1週間）・お取り寄せも承ります。',
+  });
+  return items;
 }
 
 /* ----------------------------------------------------------------- schema */
@@ -56,6 +136,7 @@ export default function GameDetail({ game }: { game: Game }) {
   const groups = relatedGroups(game);
   const staffNotes = Object.entries(game.staff.comments).filter(([, v]) => v);
   const staffKinds = staffKindsOf(game);
+  const faq = gameFaq(game);
 
   const facts: [string, string | null][] = [
     ['人数', game.playersLabel],
@@ -70,6 +151,7 @@ export default function GameDetail({ game }: { game: Game }) {
     <>
       <JsonLd data={breadcrumbSchema(crumbs)} />
       <JsonLd data={gameSchema(game)} />
+      <JsonLd data={faqSchema(faq)} />
 
       <article className="bg-paper pt-24 pb-16 sm:pt-28 sm:pb-24">
         <Container size="narrow">
@@ -115,6 +197,9 @@ export default function GameDetail({ game }: { game: Game }) {
             </div>
           </header>
 
+          {/* 遊べる場所・料金と、予約・問い合わせのボタン（タイトルのすぐ下） */}
+          <PlayHere game={game} />
+
           {game.requiresBaseGame ? (
             <p className="mt-6 rounded-lg border border-amber/50 bg-amber-wash px-4 py-3 text-[0.88rem] leading-relaxed text-amber-ink">
               これは拡張セットです。この箱だけでは遊べません。
@@ -151,6 +236,20 @@ export default function GameDetail({ game }: { game: Game }) {
               ))}
           </dl>
 
+          {/* ボドゲーマに登録されている、ゲームのしくみ（メカニクス） */}
+          {game.mechanics.length ? (
+            <div className="mt-5">
+              <h2 className="text-[0.78rem] font-semibold text-ink-faint">ゲームのしくみ</h2>
+              <ul className="mt-2 flex flex-wrap gap-1.5">
+                {game.mechanics.map((m) => (
+                  <li key={m}>
+                    <Chip>{m}</Chip>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {staffNotes.length ? (
             <section className="mt-10 rounded-lg bg-cocoa-deep p-5 text-white">
               <h2 className="text-[0.95rem] font-semibold">BODOlab.スタッフより</h2>
@@ -176,8 +275,21 @@ export default function GameDetail({ game }: { game: Game }) {
             <p className="mt-8 text-[0.9rem] leading-[1.9] text-ink-soft">ルールの詳細は、店頭でスタッフにお尋ねください。</p>
           )}
 
+          {/* このゲームについての質問と答え（FAQPage の構造化データと同じ内容） */}
+          <section className="mt-10">
+            <h2 className="text-[1.1rem] font-bold text-ink">{game.nameJa}についてよくある質問</h2>
+            <dl className="mt-3 divide-y divide-line border-y border-line">
+              {faq.map((f) => (
+                <div key={f.q} className="py-4">
+                  <dt className="text-[0.92rem] font-semibold text-ink">{f.q}</dt>
+                  <dd className="mt-1.5 text-[0.88rem] leading-[1.9] text-ink-soft">{f.a}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
           <p className="mt-8 text-[0.75rem] leading-relaxed text-ink-faint">
-            人数・時間・対象年齢・デザイナーは
+            人数・時間・対象年齢・デザイナー・ゲームのしくみは
             <a href={game.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline">
               ボドゲーマの登録情報
             </a>
@@ -187,23 +299,14 @@ export default function GameDetail({ game }: { game: Game }) {
               : '説明文は公開されている情報をもとに当サイトが作成したもので、スタッフの確認前です。誤りがあればお知らせください。'}
           </p>
 
-          {/* 店舗で遊ぶ */}
-          <section className="mt-10 border-t border-line pt-6 text-[0.88rem] leading-[1.9] text-ink-soft">
-            {game.stock === 'available' ? (
+          {/* 読み終えた人向けに、もう一度ボタンを置く（在庫の案内はタイトルの下の箱にある） */}
+          <section data-cv-pos="game-bottom" className="mt-10 border-t border-line pt-6 text-[0.88rem] leading-[1.9] text-ink-soft">
+            {playable(game) ? (
               <p>
-                店内にあることを確認済みです
-                {game.stockCheckedAt ? `（${game.stockCheckedAt.replace(/-/g, '/')}時点）` : ''}。
+                {game.nameJa}は、BODOlab.で遊べます。プレイ料金は1時間{shop.pricing.unit.value.normal}円（相席可は
+                {shop.pricing.unit.value.share}円）、ルールはスタッフが説明します。
               </p>
-            ) : game.stock === 'unavailable' ? (
-              <p>現在このタイトルは店内にありません{game.stockCheckedAt ? `（${game.stockCheckedAt.replace(/-/g, '/')}時点）` : ''}。</p>
-            ) : (
-              <p>
-                ボドゲーマの当店ページに登録されているタイトルです。取り扱いは入れ替わることがあるので、遊びたい場合は事前にお問い合わせください。
-              </p>
-            )}
-            <p className="mt-1">
-              プレイ料金は1時間{shop.pricing.unit.value.normal}円（相席可は{shop.pricing.unit.value.share}円）、ルールはスタッフが説明します。
-            </p>
+            ) : null}
             {/* 販売中かどうか（在庫）は預かっていないので、問い合わせてもらう（/shop の検索から来た人向け） */}
             <p className="mt-1">
               このゲームを買いたい場合は、在庫を店頭か公式LINEでお問い合わせください（お取り寄せのご相談も承ります）。
@@ -212,11 +315,13 @@ export default function GameDetail({ game }: { game: Game }) {
               </Link>
             </p>
             <div className="mt-4 flex flex-wrap gap-3">
-              <Button href={shop.reservationUrl} variant="solid" external>
-                ご来店予約
-              </Button>
-              <Button href="/contact" variant="outline">
-                このゲームがあるか問い合わせる
+              {game.stock !== 'unavailable' ? (
+                <Button href={shop.reservationUrl} variant="solid" external>
+                  ご来店予約
+                </Button>
+              ) : null}
+              <Button href={contactHrefFor(game)} variant="outline">
+                このゲームについて問い合わせる
               </Button>
             </div>
           </section>

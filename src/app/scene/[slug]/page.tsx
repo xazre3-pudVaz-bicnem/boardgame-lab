@@ -81,6 +81,11 @@ export default async function ScenePage({ params }: Params) {
             <Button href={shop.reservationUrl} variant="solid" external>
               ご来店予約
             </Button>
+            {s.contact ? (
+              <Button href={s.contact.href} variant="outline">
+                {s.contact.label}
+              </Button>
+            ) : null}
             <Button href="/system" variant="outline">
               料金・ご利用案内
             </Button>

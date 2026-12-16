@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import Photo from '@/components/Photo';
+import PriceByHours from '@/components/PriceByHours';
 import { FaqList } from '@/components/home/HomeFaq';
 import { Breadcrumbs, Button, Container, ConfirmNote, Eyebrow } from '@/components/ui';
 import { AREAS, getArea } from '@/data/areas';
@@ -99,6 +100,16 @@ export default async function AreaPage({ params }: Params) {
                       {p}
                     </p>
                   ))}
+                  {s.list ? (
+                    <ul className="mt-4 list-disc space-y-2 pl-5 text-[0.93rem] leading-[1.95] text-ink-soft marker:text-ink-faint">
+                      {s.list.map((li) => (
+                        <li key={li} className="text-pretty">
+                          {li}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {s.priceTable ? <PriceByHours className="mt-6" /> : null}
                 </div>
               ))}
             </div>
@@ -160,7 +171,7 @@ export default async function AreaPage({ params }: Params) {
       <section className="cv-auto section-y bg-paper">
         <Container size="narrow">
           <Eyebrow>FAQ</Eyebrow>
-          <h2 className="display mt-3 mb-8 text-[clamp(1.3rem,3.4vw,1.9rem)] text-ink">アクセスについてのご質問</h2>
+          <h2 className="display mt-3 mb-8 text-[clamp(1.3rem,3.4vw,1.9rem)] text-ink">よくあるご質問</h2>
           <FaqList items={area.faq} />
 
           <nav aria-label="ほかのエリアから" className="mt-14">

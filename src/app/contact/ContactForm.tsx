@@ -1,9 +1,10 @@
 'use client';
 
+import { track } from '@vercel/analytics';
 import { useActionState, useEffect, useRef } from 'react';
 import { useFormStatus } from 'react-dom';
 import { sendContact } from './actions';
-import { CATEGORIES, type ContactField, emptyContactState } from './shared';
+import { CATEGORIES, CATEGORY_PRESETS, type ContactField, emptyContactState } from './shared';
 
 const field =
   'w-full rounded-lg border border-line bg-white px-4 py-3 text-[1rem] text-ink transition-colors placeholder:text-ink-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25 aria-[invalid=true]:border-[#b3261e]';
@@ -53,9 +54,30 @@ export default function ContactForm() {
    */
   const doneRef = useRef<HTMLDivElement>(null);
   const alertRef = useRef<HTMLParagraphElement>(null);
+  const messageRef = useRef<HTMLTextAreaElement>(null);
+  const categoryRef = useRef<HTMLSelectElement>(null);
+
+  /*
+   * ほかのページのボタンから来たときは、入力の手間を減らしておく。ページは静的に作っているので、URLは画面を開いてから読む。
+   *   /contact?about=ゲーム名 … ゲームの詳細ページの「問い合わせる」。本文の書き出しにゲーム名を入れる
+   *   /contact?type=group    … 貸切・団体の相談ボタン。種類を選び、本文に「ご希望の日時・人数」の見出しを入れる
+   */
+  useEffect(() => {
+    if (state.attempt !== 0) return;
+    const q = new URLSearchParams(window.location.search);
+    const preset = CATEGORY_PRESETS.get(q.get('type') ?? '');
+    if (preset && categoryRef.current) categoryRef.current.value = preset.category;
+    const el = messageRef.current;
+    if (!el || el.value) return;
+    const about = q.get('about')?.replace(/\p{Cc}/gu, '').trim().slice(0, 60);
+    if (about) el.value = `「${about}」について、`;
+    else if (preset?.message) el.value = preset.message;
+  }, [state.attempt]);
+
   useEffect(() => {
     if (state.attempt === 0) return;
     if (state.ok) {
+      track('contact_submit');
       doneRef.current?.focus({ preventScroll: true });
       doneRef.current?.scrollIntoView({ block: 'center' });
       return;
@@ -143,7 +165,14 @@ export default function ContactForm() {
           お問い合わせの種類
           <Required />
         </label>
-        <select id="category" name="category" defaultValue={v.category || CATEGORIES[0]} className={field} {...a11y('category')}>
+        <select
+          ref={categoryRef}
+          id="category"
+          name="category"
+          defaultValue={v.category || CATEGORIES[0]}
+          className={field}
+          {...a11y('category')}
+        >
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
               {c}
@@ -158,7 +187,16 @@ export default function ContactForm() {
           お問い合わせ内容
           <Required />
         </label>
-        <textarea id="message" name="message" rows={7} defaultValue={v.message} required className={field} {...a11y('message')} />
+        <textarea
+          ref={messageRef}
+          id="message"
+          name="message"
+          rows={7}
+          defaultValue={v.message}
+          required
+          className={field}
+          {...a11y('message')}
+        />
         <FieldError id="message-error">{err.message}</FieldError>
       </div>
 

@@ -395,7 +395,11 @@ export function Access() {
             <h2 className={H2}>中津駅から徒歩3分、ビルの3階です</h2>
             <address className="mt-6 text-[1rem] leading-[2] text-ink not-italic">{shop.address.full}</address>
             <p className={`mt-4 ${BODY}`}>
-              大阪メトロ御堂筋線 中津駅1番出口から徒歩3分。阪急大阪梅田駅の茶屋町口からは徒歩10分ほどです。
+              大阪メトロ御堂筋線 中津駅1番出口から徒歩3分。阪急大阪梅田駅の茶屋町口からは徒歩10分ほどです（
+              <Link href="/area/umeda" className="prose-link">
+                梅田から来る方へ
+              </Link>
+              ）。
             </p>
             <p className="mt-4 text-[0.95rem] leading-[2] text-ink-soft">{shop.accessDirections}</p>
             <p className="mt-4 text-[0.9rem] text-ink-soft">

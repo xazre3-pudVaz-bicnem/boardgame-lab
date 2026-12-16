@@ -87,14 +87,19 @@ export default function Header() {
           </ul>
         </nav>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" data-cv-pos="header">
+          {/*
+            スマホでも常に見えるようにする（検索から来る人の多くがスマホのため）。
+            幅の狭い画面では「予約」だけにして、ロゴとメニューのボタンと並べても収まるようにする。
+          */}
           <a
             href={shop.reservationUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden min-h-10 items-center rounded-full bg-cocoa px-5 py-2.5 text-[0.82rem] font-semibold text-white transition-all duration-300 hover:-translate-y-0.5 hover:bg-cocoa-deep sm:inline-flex"
+            aria-label="ご来店予約（予約フォームが新しいタブで開きます）"
+            className="inline-flex min-h-10 items-center rounded-full bg-cocoa px-3.5 py-2 text-[0.78rem] font-semibold whitespace-nowrap text-white transition-all duration-300 hover:-translate-y-0.5 hover:bg-cocoa-deep sm:px-5 sm:py-2.5 sm:text-[0.82rem]"
           >
-            ご来店予約
+            <span className="hidden min-[380px]:inline">ご来店</span>予約
           </a>
           <button
             type="button"

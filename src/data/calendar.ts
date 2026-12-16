@@ -92,6 +92,21 @@ export function currentCalendar(now: Date = new Date()): MonthCalendar | null {
 }
 
 /**
+ * 今日（日本時間）以降のイベントに、開始日時（ISO 8601・日本時間）を付けて返す。
+ * Event の構造化データ用。開催の終わったイベントは出さない。
+ */
+export function upcomingEvents(cal: MonthCalendar, now: Date = new Date()) {
+  const today = new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return cal.events
+    .map((e) => {
+      const date = `${cal.month}-${String(e.day).padStart(2, '0')}`;
+      const t = /^(\d{1,2}):(\d{2})$/.exec(e.time);
+      return { ...e, date, startDate: t ? `${date}T${t[1].padStart(2, '0')}:${t[2]}:00+09:00` : date };
+    })
+    .filter((e) => e.date >= today);
+}
+
+/**
  * 同じ名前の会をまとめる（毎週の会を1行で見せるため）。
  * 例：世界三大ボドゲ会 → 木曜 19:00〜（5・12・19・26日）
  * カレンダーに書かれた日だけを並べる。「毎週」とは書かない（翌月も続くかは分からないため）。
