@@ -204,7 +204,7 @@ npm run check:games              # 件数・重複・数値の矛盾・リンク
 
 店舗の常設キャンペーン「ピタッコカルタキャンペーン」（2026-12-17）。文面は `src/data/campaigns.ts`、ページは `src/app/campaign/pitakko-karuta/page.tsx`。
 トップ（ヒーローのすぐ下の連絡先の次）と、ゲーム「ピタッコカルタ」の詳細ページにも案内を出しています。
-**書いてよいのは、店舗のLINEとチラシに書かれていることだけ**です（「完全クリア」の条件などは書かれていないので書きません）。
+**書いてよいのは、店舗のLINEとチラシに書かれていることだけ**です。「完全クリア」の条件（5分以内に46枚すべて使って裏向きにできたら）は、2026-12-18 に店舗のLINEで確認しました。
 チラシの元のPDFは `assets-src/campaign/`（リポジトリには入れない）、画像にしたものは `data/source/news/img/pitakko-karuta-*.png` で、`node scripts/build-news-images.mjs` が webp にします。
 
 ---
