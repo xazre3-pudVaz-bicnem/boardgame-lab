@@ -1,9 +1,11 @@
 /**
  * お問い合わせフォームの送信設定。サーバー側（contact/page.tsx と contact/actions.ts）だけで読む。
  *
- * 環境変数（Vercel の Environment Variables に入れる。アドレスもキーもリポジトリには書かない）
+ * 環境変数（Vercel の Environment Variables に入れる。キーと受信・送信の設定はリポジトリには書かない）
  *   RESEND_API_KEY     … Resend のAPIキー
  *   CONTACT_TO_EMAIL   … 問い合わせを受け取るアドレス。店舗の指定は 2026-11-12 のLINE
+ *                        （画面に出すお客様向けのアドレスは shop.ts の email。2026-12-17 の依頼で載せた。
+ *                         いまは同じアドレスだが、受信先だけを変えられるように分けている）
  *   CONTACT_FROM_EMAIL … 送信元。Resend で認証したドメインのアドレス（`表示名 <アドレス>` の形でもよい）
  *
  * 3つが揃うまでは、フォームを画面に出さない（動かないフォームを置かない）。

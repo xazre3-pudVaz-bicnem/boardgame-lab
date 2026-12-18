@@ -4,11 +4,15 @@ import HoursChangeNote from '@/components/HoursChangeNote';
 import Photo from '@/components/Photo';
 import PriceByHours from '@/components/PriceByHours';
 import ShareNow from '@/components/ShareNow';
+import SpecialHoursNote from '@/components/SpecialHoursNote';
 import { FaqList } from '@/components/home/HomeFaq';
 import { Breadcrumbs, Button, Container, Eyebrow, PageHeader } from '@/components/ui';
 import { HOME_FAQ } from '@/data/faq';
 import { shop } from '@/data/shop';
 import { breadcrumbSchema, buildMetadata, faqSchema, JsonLd } from '@/lib/seo';
+
+/** 年末年始などの、いつもと違う営業時間を日付で出し分けるので、1時間ごとに作り直す（SpecialHoursNote） */
+export const revalidate = 3600;
 
 export const metadata: Metadata = buildMetadata({
   title: '料金・ご利用案内｜1時間600円・上限あり｜大阪 梅田中津のボードゲーム BODOlab.',
@@ -192,6 +196,7 @@ export default function SystemPage() {
             <div>
               <Eyebrow>Hours</Eyebrow>
               <h2 className="display mt-3 text-[clamp(1.4rem,3.6vw,2.1rem)] text-ink">営業時間</h2>
+              <SpecialHoursNote className="mt-6" />
               <dl className="mt-8">
                 <div className="spec-row">
                   <dt className="text-ink-soft">平日</dt>

@@ -13,6 +13,7 @@ import { shop } from '@/data/shop';
  *   reserve_click  … ご来店予約フォーム（外部の予約サイト）
  *   line_click     … 公式LINE
  *   tel_click      … 電話
+ *   mail_click     … メール（mailto:。2026-12-17 から）
  *   contact_click  … お問い合わせフォーム（/contact）へ移るリンク
  * 送信の完了は ContactForm.tsx が contact_submit で数える。
  *
@@ -25,6 +26,7 @@ const RESERVE_PREFIX = shop.reservationUrl.split('?')[0];
 function kindOf(a: HTMLAnchorElement): string | null {
   const href = a.getAttribute('href') ?? '';
   if (href.startsWith('tel:')) return 'tel_click';
+  if (href.startsWith('mailto:')) return 'mail_click';
   if (href.startsWith(RESERVE_PREFIX)) return 'reserve_click';
   if (shop.links.line && href.startsWith(shop.links.line)) return 'line_click';
   if (href === '/contact' || href.startsWith('/contact?') || href.startsWith('/contact#')) return 'contact_click';

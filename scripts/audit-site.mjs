@@ -3,7 +3,7 @@
  *   - 内部リンクの行き先が存在するか（リンク切れ・ダミーリンク）
  *   - title / description / canonical / h1 が各ページにあるか、重複していないか
  *   - img に alt があるか
- *   - 旧サイトのURLがすべて生きているか
+ *   - 旧サイトのURLがすべて生きているか（外したお知らせは、src/lib/redirects.ts で転送しているか）
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -98,8 +98,13 @@ const LEGACY_NEWS = [
   '/news/プレイスペース料金変更のお知らせ',
   '/news/営業時間のお知らせ',
 ];
+/* 2026-12-17 に外したお知らせは、ページの代わりに301の転送があればよい */
+const redirectsTs = fs.readFileSync(path.join(process.cwd(), 'src/lib/redirects.ts'), 'utf8');
 for (const u of [...LEGACY, ...LEGACY_NEWS]) {
-  if (!routes.has(u.replace(/\/$/, '') || '/')) errors.push(`旧URLが生きていない: ${u}`);
+  if (routes.has(u.replace(/\/$/, '') || '/')) continue;
+  const slug = u.startsWith('/news/') ? u.slice('/news/'.length) : null;
+  if (slug && redirectsTs.includes(`['${slug}', '/`)) continue;
+  errors.push(`旧URLが生きていない（転送も無い）: ${u}`);
 }
 
 console.log(`img: ${imgs}件（alt無し ${noAlt}件）`);

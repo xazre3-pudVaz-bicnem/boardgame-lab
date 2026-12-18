@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import Photo from '@/components/Photo';
 import GameSearch from '@/components/games/GameSearch';
+import { ORDER_NOTE } from '@/components/games/PlayHere';
 import { Breadcrumbs, Container } from '@/components/ui';
 import { shop } from '@/data/shop';
 import { breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/seo';
@@ -53,7 +54,7 @@ export default function ShopPage() {
               ゲームを探す
             </h2>
             <p className="mt-3 text-[0.95rem] leading-[1.9] text-ink-soft [word-break:auto-phrase]">
-              店内で遊べるゲームを、名前・人数・プレイ時間で探せます。買えるかどうか（在庫）は、店頭か公式LINEでお問い合わせください。お取り寄せのご相談も承ります。
+              店内で遊べるゲームを、名前・人数・プレイ時間で探せます。買えるかどうか（在庫）は、お問い合わせフォーム・公式LINE・店頭でお問い合わせください。{ORDER_NOTE}
             </p>
             <div className="mt-5">
               <GameSearch variant="shop" />
@@ -95,16 +96,24 @@ export default function ShopPage() {
                   販売しているのは、主に店内で遊べるゲームです。気になるゲームをプレイスペースで遊んでみて、気に入ったら、そのまま買って帰れます。
                 </p>
                 <p>
-                  店頭でお買い求めいただけるほか、公式LINEからもご購入いただけます。お目当てのゲームを扱っているかは、店頭または公式LINEでお問い合わせください。
+                  店頭でお買い求めいただけるほか、公式LINEからもご購入いただけます。お目当てのゲームを扱っているかは、お問い合わせフォーム・公式LINE・店頭でお問い合わせください。
+                  {ORDER_NOTE}
                 </p>
               </div>
-              <p className="mt-7 flex flex-wrap gap-3">
+              {/* 店舗の依頼（2026-12-17）：購入・取り寄せの相談に進めるボタン */}
+              <p data-cv-pos="shop-buy" className="mt-7 flex flex-wrap gap-3">
+                <Link
+                  href="/contact?type=buy"
+                  className="inline-flex min-h-12 items-center rounded-full bg-cocoa px-7 text-[0.9rem] font-semibold text-white transition-colors hover:bg-cocoa-deep"
+                >
+                  購入・取り寄せについて問い合わせる
+                </Link>
                 {shop.links.line ? (
                   <a
                     href={shop.links.line}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-12 items-center rounded-full bg-cocoa px-7 text-[0.9rem] font-semibold text-white transition-colors hover:bg-cocoa-deep"
+                    className="inline-flex min-h-12 items-center rounded-full border border-cocoa/30 px-7 text-[0.9rem] font-semibold text-cocoa transition-colors hover:border-cocoa"
                   >
                     公式LINEで問い合わせる
                   </a>
@@ -122,7 +131,7 @@ export default function ShopPage() {
               {[
                 ['まとめ買い', discounts.map((d) => `${d.label}で${d.rule}`).join('、')],
                 ['取り置き', '最大1週間'],
-                ['お取り寄せ', '承ります'],
+                ['お取り寄せ', 'ご希望に応じて、メーカーから取り寄せできる場合があります'],
                 ['お支払い', shop.payments.value.join('、')],
               ].map(([k, v]) => (
                 <div key={k} className="grid grid-cols-[6rem_1fr] gap-3 border-b border-line py-4">

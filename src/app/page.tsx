@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Hero from '@/components/home/Hero';
 import ShareNow from '@/components/ShareNow';
-import { About, Access, Events, Games, HowAndPrice, SceneLinks, Shop } from '@/components/home/Sections';
+import { About, Access, Campaign, ContactStrip, Events, Games, HowAndPrice, SceneLinks, Shop } from '@/components/home/Sections';
 import { buildMetadata } from '@/lib/seo';
 
 /*
@@ -26,7 +26,13 @@ export default function HomePage() {
   return (
     <>
       <Hero />
-      {/* 店舗の相席カウンター（2026-11-12 依頼）。ヒーローの中ではなく、すぐ下に置く */}
+      {/*
+        店舗の依頼（2026-12-17）：開いてすぐに連絡先へ（ヒーローの中ではなく、すぐ下）、
+        常設のピタッコカルタキャンペーンを目立つように。
+      */}
+      <ContactStrip />
+      <Campaign />
+      {/* 店舗の相席カウンター（2026-11-12 依頼） */}
       <ShareNow variant="band" />
       <About />
       <Games />

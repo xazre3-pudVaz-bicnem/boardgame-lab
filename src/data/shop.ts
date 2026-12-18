@@ -17,6 +17,19 @@
 
 export type Verified<T> = { value: T; verified: boolean; source: string; note?: string };
 
+/** いつもと違う営業時間の期間（shop.hours.special） */
+export type SpecialHours = {
+  label: string;
+  from: string;
+  to: string;
+  open: string;
+  close: string;
+  weekendPricing: boolean;
+  note?: string;
+  news?: string;
+  source: string;
+};
+
 const v = <T,>(value: T, source: string): Verified<T> => ({ value, verified: true, source });
 const unverified = <T,>(value: T, source: string, note: string): Verified<T> => ({
   value,
@@ -49,6 +62,12 @@ export const shop = {
 
   tel: v('06-6131-9606', 'official / reserve'),
   telNote: '電話・FAXの共用番号。席の予約は電話では受け付けていない。',
+  /**
+   * お客様向けのメールアドレス。店舗が 2026-11-12 のLINEで「送信先」として指定したもので、
+   * 2026-12-17 のLINEで「トップから電話・メール・フォームに行けるように」と依頼があったので画面に出す。
+   * お問い合わせフォームの受信先は、これとは別に環境変数 CONTACT_TO_EMAIL で持つ（lib/contact.ts）。
+   */
+  email: v('mail@boardgame-lab.com', 'store 2026-11-12 / 2026-12-17'),
   /** ボドゲーマの店舗ページにだけ載っている携帯番号。用途が不明なため画面には出さない。 */
   telAlt: unverified(
     '090-6557-9811',
@@ -80,6 +99,29 @@ export const shop = {
      */
     earlyClose: v('22:00', 'store 2026-11-12'),
     earlyCloseNote: '22:00の時点でお客様がいらっしゃらない場合は、閉店させていただくことがあります。',
+    /**
+     * いつもと違う営業時間（年末年始など）。期間中は毎日この時間で営業する。
+     * 画面には、終わりの日（日本時間）まで出す（activeSpecialHours）。終わった期間は消してよい
+     * （お知らせの記事は news.ts に値を直接書いてあるので、消しても残る）。
+     * 出す場所：トップのヒーロー・ご利用案内（/system）・アクセス・LocalBusiness の構造化データ。
+     * それぞれのページは1時間ごとに作り直すので、期間が終わると1時間以内に表示が消える。
+     */
+    special: [
+      {
+        label: '年末年始',
+        /** 'YYYY-MM-DD'（日本時間） */
+        from: '2026-12-26',
+        to: '2027-01-03',
+        open: '13:00',
+        close: '23:30',
+        /** 期間中の料金は土日祝の料金 */
+        weekendPricing: true,
+        note: '混雑が予想されるため、事前のご予約をおすすめします。',
+        /** 詳しく書いたお知らせ（news.ts の slug） */
+        news: '2026-2027年末年始の営業時間',
+        source: 'store 2026-12-17',
+      },
+    ] as SpecialHours[],
     /*
      * 営業時間・定休日の確認先は公式X（店舗の指定、2026-11-12。以前は Instagram と案内していた）。
      * 画面ではリンク付きで出すので、文言は components/HoursChangeNote.tsx にある。
@@ -263,6 +305,27 @@ export const hoursLine = () => {
   const we = shop.hours.weekend.value;
   return `平日 ${wd.open}–${wd.close} ／ 土日祝 ${we.open}–${we.close}`;
 };
+
+/** 今日（日本時間）の 'YYYY-MM-DD'。Vercel のビルドと関数は UTC で動くため、9時間ずらして読む。 */
+export const todayJst = (now: Date = new Date()) => new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** まだ終わっていない「いつもと違う営業時間」（始まる前の告知の期間も含む） */
+export const activeSpecialHours = (now: Date = new Date()) => {
+  const today = todayJst(now);
+  return shop.hours.special.filter((s) => s.to >= today);
+};
+
+const WEEKDAY_JA = ['日', '月', '火', '水', '木', '金', '土'];
+
+/** '2026-12-26' → '12月26日（土）' */
+export const dateLabel = (ymd: string) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return `${m}月${d}日（${WEEKDAY_JA[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}）`;
+};
+
+/** 「12月26日（土）〜1月3日（日）は、13:00〜23:30の営業です。」 */
+export const specialHoursLine = (s: SpecialHours) =>
+  `${dateLabel(s.from)}〜${dateLabel(s.to)}は、${s.open}〜${s.close}の営業です。`;
 
 export const priceLine = () => {
   const u = shop.pricing.unit.value;

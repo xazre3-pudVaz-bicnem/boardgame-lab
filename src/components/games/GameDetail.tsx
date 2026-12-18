@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import GameImage from '@/components/GameImage';
 import { GameGrid } from '@/components/GameCard';
-import PlayHere, { contactHrefFor, stockCheckedText } from '@/components/games/PlayHere';
+import PlayHere, { buyHrefFor, ORDER_NOTE, stockCheckedText } from '@/components/games/PlayHere';
+import NewsImage from '@/components/NewsImage';
+import { campaignForGame, campaignHref } from '@/data/campaigns';
 import { Breadcrumbs, Button, Chip, Container } from '@/components/ui';
 import { abs, shop, SITE_URL } from '@/data/shop';
 import { ageText, CONTENT_TYPE_LABEL, type Game, getGame, RELATED_LABEL, relatedGroups, STAFF_KIND_LABEL, staffKindsOf } from '@/lib/games';
@@ -97,7 +99,7 @@ export function gameFaq(game: Game): { q: string; a: string }[] {
   }
   items.push({
     q: `${n}は買えますか？`,
-    a: '在庫は、店頭か公式LINEでお問い合わせください。取り置き（最大1週間）・お取り寄せも承ります。',
+    a: `BODOlab.はボードゲームの販売もしています。在庫は、お問い合わせフォーム・公式LINE・店頭でお問い合わせください。${ORDER_NOTE}取り置きは最大1週間です。`,
   });
   return items;
 }
@@ -137,6 +139,7 @@ export default function GameDetail({ game }: { game: Game }) {
   const staffNotes = Object.entries(game.staff.comments).filter(([, v]) => v);
   const staffKinds = staffKindsOf(game);
   const faq = gameFaq(game);
+  const campaign = campaignForGame(game.slug);
 
   const facts: [string, string | null][] = [
     ['人数', game.playersLabel],
@@ -197,8 +200,26 @@ export default function GameDetail({ game }: { game: Game }) {
             </div>
           </header>
 
-          {/* 遊べる場所・料金と、予約・問い合わせのボタン（タイトルのすぐ下） */}
+          {/* 遊べる場所・料金と、予約・購入の相談のボタン（タイトルのすぐ下） */}
           <PlayHere game={game} />
+
+          {/* このゲームが店舗のキャンペーンの対象なら、その案内（ピタッコカルタ。店舗の依頼、2026-12-17） */}
+          {campaign ? (
+            <Link
+              href={campaignHref(campaign)}
+              data-cv-pos="game-campaign"
+              className="mt-4 grid grid-cols-[7.5rem_1fr] items-center gap-4 rounded-xl border border-amber/50 bg-amber-wash p-3 transition-colors hover:border-amber sm:grid-cols-[10rem_1fr] sm:p-4"
+            >
+              <span className="overflow-hidden rounded-md">
+                <NewsImage name={campaign.images.banner} alt="" sizes="10rem" className="h-auto w-full" />
+              </span>
+              <span className="text-[0.85rem] leading-[1.7] text-ink">
+                <span className="block font-bold">{campaign.name}（常設）</span>
+                {campaign.rewards.map((r) => `${r.when}、${r.what}`).join('。')}。
+                <span className="prose-link mt-1 inline-block">詳しく見る</span>
+              </span>
+            </Link>
+          ) : null}
 
           {game.requiresBaseGame ? (
             <p className="mt-6 rounded-lg border border-amber/50 bg-amber-wash px-4 py-3 text-[0.88rem] leading-relaxed text-amber-ink">
@@ -309,7 +330,7 @@ export default function GameDetail({ game }: { game: Game }) {
             ) : null}
             {/* 販売中かどうか（在庫）は預かっていないので、問い合わせてもらう（/shop の検索から来た人向け） */}
             <p className="mt-1">
-              このゲームを買いたい場合は、在庫を店頭か公式LINEでお問い合わせください（お取り寄せのご相談も承ります）。
+              このゲームを買いたい方は、在庫をお問い合わせください。{ORDER_NOTE}
               <Link href="/shop" className="prose-link ml-1">
                 ボードゲームの販売について
               </Link>
@@ -320,9 +341,11 @@ export default function GameDetail({ game }: { game: Game }) {
                   ご来店予約
                 </Button>
               ) : null}
-              <Button href={contactHrefFor(game)} variant="outline">
-                このゲームについて問い合わせる
-              </Button>
+              <span data-cv-pos="game-bottom-buy" className="contents">
+                <Button href={buyHrefFor(game)} variant="outline">
+                  購入・取り寄せについて問い合わせる
+                </Button>
+              </span>
             </div>
           </section>
         </Container>

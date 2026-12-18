@@ -14,9 +14,15 @@ export const CATEGORIES = [
 /**
  * ほかのページのボタンから来たときに、最初から選んでおく種類（/contact?type=group など）。
  * 書き出しを入れておく種類は、本文の欄にその見出しを入れる（入れ忘れを減らすため）。
+ * aboutMessage … ?about=（ゲーム名など）があるときの本文の書き出し。無ければ「「○○」について、」。
  */
-export const CATEGORY_PRESETS = new Map<string, { category: (typeof CATEGORIES)[number]; message?: string }>([
+export const CATEGORY_PRESETS = new Map<
+  string,
+  { category: (typeof CATEGORIES)[number]; message?: string; aboutMessage?: (about: string) => string }
+>([
   ['stock', { category: CATEGORIES[0] }],
+  // ゲームの詳細ページの「購入・取り寄せについて問い合わせる」（店舗の依頼、2026-12-17）
+  ['buy', { category: CATEGORIES[0], aboutMessage: (about) => `「${about}」の購入・取り寄せについて、` }],
   ['group', { category: CATEGORIES[1], message: 'ご希望の日時：\n人数：\n' }],
   ['media', { category: CATEGORIES[2] }],
   ['other', { category: CATEGORIES[3] }],

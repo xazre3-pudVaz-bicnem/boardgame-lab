@@ -7,7 +7,29 @@ import type { Redirect } from 'next/dist/lib/load-custom-routes';
  *
  * 新設したページは旧サイトに存在しなかったURLなので、リダイレクトは不要。
  */
+
+/**
+ * 外したお知らせ（2026-12-17 の店舗の依頼「過去のお知らせは、福袋の告知だけ残していただければ大丈夫です」）。
+ * 旧サイトから引き継いだURLなので、検索や外部のリンクから来た人を、いまの案内のページへ送る。
+ * 日本語のパスは、リクエストではパーセントエンコードされて届くので、エンコードした形と、そのままの形の両方を書く。
+ */
+const REMOVED_NEWS: [slug: string, destination: string][] = [
+  ['社員の結婚式に伴う臨時休業のお知らせ', '/news'],
+  ['定休日のお知らせ', '/system'],
+  ['アルバイト募集！', '/part-timejob'],
+  ['2024年6月からの平日の営業時間とプレイスペース料金の変更のお知らせ', '/system'],
+  ['【期間限定】マーダーミステリー「サツジンハイシン」プラン', '/schedule'],
+  ['営業時間のお知らせ', '/system'],
+  ['プレイスペース料金変更のお知らせ', '/system'],
+];
+
+export const removedNewsRedirects: Redirect[] = REMOVED_NEWS.flatMap(([slug, destination]) => [
+  { source: `/news/${encodeURIComponent(slug)}`, destination, permanent: true },
+  { source: `/news/${slug}`, destination, permanent: true },
+]);
+
 export const redirects: Redirect[] = [
+  ...removedNewsRedirects,
   // 旧サイトのナビゲーション表記ゆれ。Wix側で /system に集約されていた導線を維持する。
   { source: '/price', destination: '/system', permanent: true },
   { source: '/fee', destination: '/system', permanent: true },

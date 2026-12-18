@@ -5,6 +5,7 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { shop } from '@/data/shop';
+import { ClockIcon, FormIcon, MailIcon, PhoneIcon, PinIcon } from '@/components/icons';
 
 const nav = [
   { href: '/games', label: 'ゲーム', en: 'Games' },
@@ -14,6 +15,22 @@ const nav = [
   { href: '/schedule', label: 'イベント', en: 'Event' },
   { href: '/news', label: 'お知らせ', en: 'News' },
   { href: '/access', label: 'アクセス', en: 'Access' },
+  // 店舗の依頼（2026-11-12）：三本線のメニューからもお問い合わせページへ。2026-12-17 からはPCの上部にも出す
+  { href: '/contact', label: 'お問い合わせ', en: 'Contact' },
+];
+
+/**
+ * スマホの画面の下にいつも出しておく案内（lg 未満）。
+ * 店舗の依頼（2026-12-17）：「スマホでは三本線のメニューに案内がまとまっていて見つけにくい。
+ * メニューを開かずに、料金・営業時間や連絡先（電話・メール・お問い合わせフォーム）にたどり着けるように」。
+ * 席の予約は、上のヘッダーの「予約」ボタン。
+ */
+const bar = [
+  { href: '/system', label: '料金・時間', Icon: ClockIcon },
+  { href: '/access', label: 'アクセス', Icon: PinIcon },
+  { href: `tel:${shop.tel.value.replace(/-/g, '')}`, label: '電話', Icon: PhoneIcon },
+  { href: `mailto:${shop.email.value}`, label: 'メール', Icon: MailIcon },
+  { href: '/contact', label: 'お問い合わせ', Icon: FormIcon },
 ];
 
 export default function Header() {
@@ -40,6 +57,7 @@ export default function Header() {
   }, [open]);
 
   return (
+    <>
     <header
       /*
         backdrop-filter を持つ要素の中では position:fixed が効かなくなるため、
@@ -149,12 +167,6 @@ export default function Header() {
                 コラム
               </Link>
             </li>
-            {/* 店舗の依頼（2026-11-12）：三本線のメニューからもお問い合わせページへ行けるように */}
-            <li>
-              <Link href="/contact" className="flex items-baseline gap-3 py-4 text-[1rem] font-medium text-ink">
-                お問い合わせ
-              </Link>
-            </li>
           </ul>
           <div className="mt-6 grid gap-3">
             <a
@@ -195,5 +207,46 @@ export default function Header() {
         </nav>
       </div>
     </header>
+
+    {/*
+      画面の下の案内。ヘッダー（backdrop-filter あり）の中に置くと position:fixed が効かないので、外に出す。
+      三本線のメニューを開いているあいだは隠す（メニューの下の端に重ならないように）。
+      body の下の余白（layout.tsx）は、このバーの高さに合わせてある。
+    */}
+    <nav
+      aria-label="料金・アクセス・連絡先"
+      data-cv-pos="bottom-bar"
+      hidden={open}
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg lg:hidden"
+    >
+      <ul className="mx-auto grid max-w-xl grid-cols-5">
+        {bar.map(({ href, label, Icon }) => {
+          const current = href.startsWith('/') && (pathname === href || pathname.startsWith(`${href}/`));
+          const cls = `flex min-h-14 flex-col items-center justify-center gap-1 px-0.5 text-[0.68rem] leading-none font-medium whitespace-nowrap ${
+            current ? 'text-accent-ink' : 'text-ink'
+          }`;
+          const inner = (
+            <>
+              <Icon className={`h-[1.3rem] w-[1.3rem] ${current ? 'text-accent-ink' : 'text-cocoa'}`} />
+              {label}
+            </>
+          );
+          return (
+            <li key={href}>
+              {href.startsWith('/') ? (
+                <Link href={href} aria-current={current ? 'page' : undefined} className={cls}>
+                  {inner}
+                </Link>
+              ) : (
+                <a href={href} className={cls}>
+                  {inner}
+                </a>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+    </>
   );
 }

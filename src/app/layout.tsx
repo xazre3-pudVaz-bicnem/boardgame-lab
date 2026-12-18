@@ -54,7 +54,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: FONT_LOADER }} />
       </head>
-      <body className="flex min-h-dvh flex-col">
+      {/* スマホでは画面の下に案内のバー（Header.tsx）が重なるので、その高さぶん下に余白を取る */}
+      <body className="flex min-h-dvh flex-col pb-[calc(3.5rem+env(safe-area-inset-bottom))] lg:pb-0">
         <a
           href="#main"
           className="sr-only rounded-full focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-[100] focus:bg-cocoa focus:px-5 focus:py-3 focus:text-white"

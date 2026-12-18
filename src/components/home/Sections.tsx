@@ -1,6 +1,9 @@
 import Link from 'next/link';
+import NewsImage from '@/components/NewsImage';
 import Photo from '@/components/Photo';
+import { ChatIcon, FormIcon, MailIcon, PhoneIcon } from '@/components/icons';
 import { Container } from '@/components/ui';
+import { campaignHref, PITAKKO_KARUTA } from '@/data/campaigns';
 import { StaffPickNote, StaffPicksOverview } from '@/components/games/StaffPicks';
 import { ClosedDays, MonthEventList } from '@/components/events/MonthEvents';
 import { currentCalendar, monthLabel } from '@/data/calendar';
@@ -26,7 +29,7 @@ import { CONDITIONS } from '@/lib/games';
  * 写真は顔が写っていないものだけ。イベントの開催風景の写真は無いので、イベント欄には写真を置かない。
  */
 
-const H2 = 'text-[clamp(1.55rem,3.4vw,1.9rem)] leading-[1.45] font-bold text-ink';
+const H2 = 'text-[clamp(1.55rem,3.4vw,1.9rem)] leading-[1.45] font-bold text-ink [word-break:auto-phrase]';
 const BODY = 'text-[1rem] leading-[2] text-ink-soft [word-break:auto-phrase]';
 const CAPTION = 'mt-2 text-[0.78rem] text-ink-faint';
 const BTN_SOLID =
@@ -459,6 +462,129 @@ export function SceneLinks() {
             よくあるご質問
           </Link>
         </p>
+      </Container>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------------- 連絡先（ヒーローのすぐ下） */
+
+/**
+ * 店舗の依頼（2026-12-17）：「トップページを開いてすぐに…電話・メール・お問い合わせフォームにもアクセスできるように」。
+ * ヒーローの中にはボタンを置かない指示があるので、ヒーローのすぐ下に置く（営業時間・料金はヒーローの中に文字で出している）。
+ * スマホでは、同じ連絡先が画面の下のバー（Header.tsx）にもいつも出ている。
+ */
+export function ContactStrip() {
+  const tel = shop.tel.value;
+  const items = [
+    { href: `tel:${tel.replace(/-/g, '')}`, label: '電話する', Icon: PhoneIcon },
+    { href: `mailto:${shop.email.value}`, label: 'メールする', Icon: MailIcon },
+    { href: '/contact', label: 'お問い合わせフォーム', Icon: FormIcon },
+    ...(shop.links.line ? [{ href: shop.links.line, label: '公式LINE', Icon: ChatIcon }] : []),
+  ];
+  const tile =
+    'flex h-full min-h-[4.5rem] flex-col items-center justify-center gap-1.5 rounded-xl border border-line bg-white px-2 py-3 text-center text-[0.85rem] leading-snug font-semibold text-ink transition-colors hover:border-cocoa/40 hover:text-accent-ink';
+
+  return (
+    <section aria-labelledby="contact-strip" data-cv-pos="home-contact" className="border-y border-line bg-surface py-8 sm:py-10">
+      <Container size="wide">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-center lg:gap-12">
+          <div>
+            <h2 id="contact-strip" className="text-[1.1rem] font-bold text-ink">
+              お問い合わせ・ご予約
+            </h2>
+            <p className="mt-2 text-[0.86rem] leading-[1.9] text-ink-soft">
+              電話 {tel}／メール {shop.email.value}
+              <br />
+              席のご予約は
+              <a href={shop.reservationUrl} target="_blank" rel="noopener noreferrer" className="prose-link mx-0.5">
+                ご来店予約フォーム
+              </a>
+              から（電話・メールでは承っていません）。
+            </p>
+          </div>
+          <ul className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            {items.map(({ href, label, Icon }) => (
+              <li key={href}>
+                {href.startsWith('/') ? (
+                  <Link href={href} className={tile}>
+                    <Icon className="h-6 w-6 text-cocoa" />
+                    {label}
+                  </Link>
+                ) : (
+                  <a
+                    href={href}
+                    className={tile}
+                    {...(href.startsWith('http') ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
+                  >
+                    <Icon className="h-6 w-6 text-cocoa" />
+                    {label}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Container>
+    </section>
+  );
+}
+
+/* --------------------------------------------------------------- 常設キャンペーン */
+
+/**
+ * ピタッコカルタキャンペーン（店舗の依頼、2026-12-17：「キャンペーンはトップページでも目立つように」）。
+ * 店舗が作ったチラシの上の部分を大きく見せ、特典を2行で言い切る。詳しくは /campaign/pitakko-karuta。
+ */
+export function Campaign() {
+  const c = PITAKKO_KARUTA;
+  return (
+    <section aria-labelledby="campaign" data-cv-pos="home-campaign" className="cv-auto bg-paper py-14 sm:py-20">
+      <Container size="wide">
+        <div className="grid items-center gap-8 lg:grid-cols-12 lg:gap-12">
+          <figure className="overflow-hidden rounded-xl lg:col-span-7">
+            <NewsImage
+              name={c.images.banner}
+              alt={c.images.bannerAlt}
+              sizes="(max-width:1024px) 92vw, 52vw"
+              className="h-auto w-full"
+            />
+          </figure>
+          <div className="lg:col-span-5">
+            <p className="inline-flex rounded-full bg-accent-wash px-3 py-1 text-[0.78rem] font-bold text-accent-ink">
+              常設キャンペーン
+            </p>
+            <h2 id="campaign" className={`mt-3 ${H2}`}>
+              {c.catchPhrases.map((p) => (
+                <span key={p} className="inline-block">
+                  {p.replace(/。$/, '')}
+                </span>
+              ))}
+            </h2>
+            <p className={`mt-5 ${BODY}`}>
+              協力ワードゲーム「{c.game.name}」に挑戦するキャンペーンです。{c.history}
+            </p>
+            <dl className="mt-6 border-t border-ink/15 text-[0.95rem]">
+              {c.rewards.map((r) => (
+                <div key={r.when} className="grid grid-cols-[7.5rem_1fr] gap-3 border-b border-ink/15 py-3.5">
+                  <dt className="text-ink-faint">{r.when}</dt>
+                  <dd className="leading-[1.8] text-ink">
+                    {r.what}
+                    {r.note ? <span className="block text-[0.82rem] text-ink-faint">{r.note}</span> : null}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-7 flex flex-wrap gap-3">
+              <Link href={campaignHref(c)} className={BTN_SOLID}>
+                キャンペーンの詳細
+              </Link>
+              <a href={shop.reservationUrl} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
+                ご来店予約フォーム
+              </a>
+            </p>
+          </div>
+        </div>
       </Container>
     </section>
   );

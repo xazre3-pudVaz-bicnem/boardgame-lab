@@ -28,6 +28,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     ['/access', 0.8, 'monthly'],
     ['/faq', 0.7, 'monthly'],
     ['/schedule', 0.7, 'weekly'],
+    // 店舗の常設キャンペーン（2026-12-17）
+    ['/campaign/pitakko-karuta', 0.7, 'monthly'],
     ['/news', 0.6, 'monthly'],
     ['/blog', 0.7, 'daily'],
     ['/contact', 0.5, 'yearly'],

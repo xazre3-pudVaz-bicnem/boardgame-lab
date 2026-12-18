@@ -2,10 +2,14 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import HoursChangeNote from '@/components/HoursChangeNote';
 import Photo from '@/components/Photo';
+import SpecialHoursNote from '@/components/SpecialHoursNote';
 import { Breadcrumbs, Container, PageHeader } from '@/components/ui';
 import { AREAS } from '@/data/areas';
 import { shop } from '@/data/shop';
 import { breadcrumbSchema, buildMetadata, JsonLd, localBusinessSchema } from '@/lib/seo';
+
+/** 年末年始などの、いつもと違う営業時間を日付で出し分けるので、1時間ごとに作り直す（SpecialHoursNote） */
+export const revalidate = 3600;
 
 export const metadata: Metadata = buildMetadata({
   title: 'アクセス・店舗情報｜中津駅から徒歩3分｜大阪市北区豊崎 BODOlab.',
@@ -87,6 +91,7 @@ export default function AccessPage() {
                 ))}
               </dl>
 
+              <SpecialHoursNote className="mt-5" />
               <p className="mt-5 text-[0.85rem] leading-relaxed text-ink-soft">{shop.hours.earlyCloseNote}</p>
               <p className="mt-2 text-[0.85rem] leading-relaxed text-ink-soft">
                 {shop.telNote}ご予約は

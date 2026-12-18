@@ -9,9 +9,9 @@ import { breadcrumbSchema, buildMetadata, itemListSchema, JsonLd } from '@/lib/s
 export const metadata: Metadata = buildMetadata({
   title: 'お知らせ｜大阪・梅田中津のボードゲーム BODOlab.',
   description:
-    'BODOlab.（ボードゲームラボ）からのお知らせ一覧です。営業時間・料金の変更、イベント、アルバイト募集などの過去の告知を掲載しています。',
+    'BODOlab.（ボードゲームラボ）からのお知らせ一覧です。年末年始の営業時間、常設のピタッコカルタキャンペーン、ボードゲーム福袋などをお知らせしています。',
   path: '/news',
-  keywords: ['BODOlab お知らせ', 'ボードゲームラボ 営業時間', '大阪 ボードゲーム 休業'],
+  keywords: ['BODOlab お知らせ', 'ボードゲームラボ 営業時間', 'ボードゲームラボ 年末年始', 'ピタッコカルタ キャンペーン'],
 });
 
 const crumbs = [{ name: 'ホーム', href: '/' }, { name: 'お知らせ' }];
@@ -33,7 +33,7 @@ export default function NewsIndexPage() {
         eyebrow="News"
         title="お知らせ"
         breadcrumbs={crumbs}
-        lead="これまでにお伝えしてきた告知です。営業時間や料金はその後変更されている場合がありますので、現在の内容はご利用案内のページをご覧ください。"
+        lead="営業時間の変更やキャンペーン、販売についてのお知らせです。いつもの営業時間・料金は、ご利用案内のページをご覧ください。"
       />
 
       <section className="section-y bg-paper">
@@ -46,12 +46,25 @@ export default function NewsIndexPage() {
                   className="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-white transition-all duration-300 hover:-translate-y-1 hover:border-cocoa/25 hover:shadow-[0_10px_30px_rgba(0,40,79,0.09)]"
                 >
                   <div className="overflow-hidden bg-paper-2">
-                    <NewsImage
-                      name={n.image}
-                      alt={n.imageAlt}
-                      priority={i < 3}
-                      className="h-44 w-full object-cover object-top transition-transform duration-700 ease-[var(--ease-out-expo)] group-hover:scale-[1.04]"
-                    />
+                    {n.cardImage || n.image ? (
+                      <NewsImage
+                        name={(n.cardImage ?? n.image)!}
+                        // 一覧のカード用に切り出した画像は、すぐ下の見出しと同じ内容なので読み上げない
+                        alt={n.cardImage ? '' : (n.imageAlt ?? '')}
+                        priority={i < 3}
+                        sizes="(max-width:640px) 92vw, (max-width:1024px) 46vw, 24rem"
+                        className="h-44 w-full object-cover object-top transition-transform duration-700 ease-[var(--ease-out-expo)] group-hover:scale-[1.04]"
+                      />
+                    ) : (
+                      // 店舗の告知画像が無いお知らせは、日付や時間を大きな文字で見せる（作った画像は使わない）
+                      <div aria-hidden="true" className="flex h-44 flex-col items-center justify-center gap-1 bg-accent-wash text-accent-ink">
+                        {(n.cardLines ?? [n.category]).map((l) => (
+                          <span key={l} className="display text-[1.35rem] leading-tight font-bold tabular-nums">
+                            {l}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="flex flex-1 flex-col p-5">
                     <div className="flex items-center gap-3">

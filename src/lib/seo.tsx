@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { shop, SITE_URL, SITE_URL_CONFIGURED, abs } from '@/data/shop';
+import { activeSpecialHours, shop, SITE_URL, SITE_URL_CONFIGURED, abs } from '@/data/shop';
 
 export const SITE_NAME = 'BODOlab.（ボードゲームラボ）';
 export const SITE_TITLE_SUFFIX = '｜大阪・梅田中津のボードゲームプレイスペース BODOlab.';
@@ -67,6 +67,8 @@ export function buildMetadata({
 export function localBusinessSchema() {
   const wd = shop.hours.weekday.value;
   const we = shop.hours.weekend.value;
+  /** 年末年始など、いつもと違う営業時間（終わっていない期間だけ） */
+  const special = activeSpecialHours();
   return {
     '@context': 'https://schema.org',
     '@type': ['EntertainmentBusiness', 'Store'],
@@ -77,6 +79,7 @@ export function localBusinessSchema() {
       '大阪市北区豊崎、大阪メトロ中津駅から徒歩3分のボードゲームプレイスペース＆ショップ。ボードゲームをスタッフのルール説明つきで遊べます。店内で遊べるゲームを中心に、ボードゲームの販売もしています。飲食物の販売はしていません。',
     url: SITE_URL,
     telephone: shop.tel.value,
+    email: shop.email.value,
     image: [abs('/og-image.jpg')],
     logo: abs('/logo-mark.png'),
     priceRange: '¥500–¥3,000',
@@ -108,6 +111,17 @@ export function localBusinessSchema() {
         closes: we.close,
       },
     ],
+    ...(special.length
+      ? {
+          specialOpeningHoursSpecification: special.map((s) => ({
+            '@type': 'OpeningHoursSpecification',
+            opens: s.open,
+            closes: s.close,
+            validFrom: s.from,
+            validThrough: s.to,
+          })),
+        }
+      : {}),
     publicAccess: true,
     isAccessibleForFree: false,
     paymentAccepted: shop.payments.value.join(', '),
@@ -129,6 +143,7 @@ export function organizationSchema() {
     url: SITE_URL,
     logo: { '@type': 'ImageObject', url: abs('/logo-mark.png'), width: 512, height: 512 },
     telephone: shop.tel.value,
+    email: shop.email.value,
     address: {
       '@type': 'PostalAddress',
       postalCode: shop.address.postalCode,

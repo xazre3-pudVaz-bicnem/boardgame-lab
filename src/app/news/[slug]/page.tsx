@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import NewsImage from '@/components/NewsImage';
+import newsImageSizes from '@/data/news-images.json';
 import { Breadcrumbs, Button, Container, Chip, ConfirmNote, Eyebrow } from '@/components/ui';
 import { getNews, NEWS, newsByDate } from '@/data/news';
 import { shop } from '@/data/shop';
@@ -9,7 +10,13 @@ import { articleSchema, breadcrumbSchema, buildMetadata, JsonLd } from '@/lib/se
 
 type Params = { params: Promise<{ slug: string }> };
 
-/** 旧サイトと同じ日本語スラッグ。URLは1本も変えていない。 */
+/** 縦長の画像か（news-images.json の大きさで判断） */
+const portrait = (name: string) => {
+  const m = (newsImageSizes as Record<string, { width: number; height: number }>)[name];
+  return Boolean(m && m.height > m.width);
+};
+
+/** 日本語スラッグ。旧サイトから引き継いだ記事は旧サイトと同じURL（外した記事は lib/redirects.ts で転送）。 */
 export function generateStaticParams() {
   return NEWS.map((n) => ({ slug: n.slug }));
 }
@@ -76,17 +83,36 @@ export default async function NewsArticlePage({ params }: Params) {
               </div>
             ) : null}
 
-            <div className="overflow-hidden rounded-lg border border-line bg-white">
-              <NewsImage name={article.image} alt={article.imageAlt} priority className="h-auto w-full" />
-            </div>
+            {article.image ? (
+              // 縦長のチラシは、横いっぱいに広げると画面より長くなるので、幅を抑えて中央に置く
+              <div
+                className={`overflow-hidden rounded-lg border border-line bg-white ${portrait(article.image) ? 'mx-auto max-w-[26rem]' : ''}`}
+              >
+                <NewsImage
+                  name={article.image}
+                  alt={article.imageAlt ?? ''}
+                  priority
+                  sizes={portrait(article.image) ? '(max-width:480px) 92vw, 26rem' : undefined}
+                  className="h-auto w-full"
+                />
+              </div>
+            ) : null}
 
-            <div className="mt-10 space-y-5">
+            <div className={`space-y-5 ${article.image ? 'mt-10' : ''}`}>
               {article.body.map((p) => (
                 <p key={p} className="text-pretty text-[0.95rem] leading-[2] text-ink-soft">
                   {p}
                 </p>
               ))}
             </div>
+
+            {article.link ? (
+              <div className="mt-8">
+                <Button href={article.link.href} variant="solid" external={article.link.external}>
+                  {article.link.label}
+                </Button>
+              </div>
+            ) : null}
 
             <div className="mt-12 rounded-lg border border-line bg-white p-7">
               <Eyebrow>Now</Eyebrow>

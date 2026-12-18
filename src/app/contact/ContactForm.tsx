@@ -61,6 +61,7 @@ export default function ContactForm() {
    * ほかのページのボタンから来たときは、入力の手間を減らしておく。ページは静的に作っているので、URLは画面を開いてから読む。
    *   /contact?about=ゲーム名 … ゲームの詳細ページの「問い合わせる」。本文の書き出しにゲーム名を入れる
    *   /contact?type=group    … 貸切・団体の相談ボタン。種類を選び、本文に「ご希望の日時・人数」の見出しを入れる
+   *   /contact?type=buy&about=ゲーム名 … ゲームの詳細ページの「購入・取り寄せについて問い合わせる」
    */
   useEffect(() => {
     if (state.attempt !== 0) return;
@@ -70,7 +71,7 @@ export default function ContactForm() {
     const el = messageRef.current;
     if (!el || el.value) return;
     const about = q.get('about')?.replace(/\p{Cc}/gu, '').trim().slice(0, 60);
-    if (about) el.value = `「${about}」について、`;
+    if (about) el.value = preset?.aboutMessage ? preset.aboutMessage(about) : `「${about}」について、`;
     else if (preset?.message) el.value = preset.message;
   }, [state.attempt]);
 

@@ -23,7 +23,7 @@ const crumbs = [{ name: 'ホーム', href: '/' }, { name: 'お問い合わせ' }
 const CONTACT_ENABLED = contactConfig() !== null;
 
 const TOPICS = [
-  '販売商品の在庫確認、お取り置き（最大1週間）、お取り寄せ',
+  'ボードゲームのご購入・在庫確認、お取り置き（最大1週間）、お取り寄せ',
   '貸切・団体でのご利用のご相談',
   'メディア関連のお問い合わせ',
   'その他のご質問',
@@ -112,6 +112,14 @@ export default function ContactPage() {
                     <dd>
                       <a href={`tel:${shop.tel.value.replace(/-/g, '')}`} className="inline-block py-1 font-semibold text-cocoa">
                         {shop.tel.value}
+                      </a>
+                    </dd>
+                  </div>
+                  <div className="spec-row">
+                    <dt className="text-ink-soft">メール</dt>
+                    <dd>
+                      <a href={`mailto:${shop.email.value}`} className="prose-link">
+                        {shop.email.value}
                       </a>
                     </dd>
                   </div>
